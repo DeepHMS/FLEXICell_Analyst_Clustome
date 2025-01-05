@@ -1,0 +1,10 @@
+PyQt5
+plotly
+pandas
+numpy
+umap-learn
+scipy
+matplotlib
+scikit-learn
+anndata
+numba

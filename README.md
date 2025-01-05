@@ -18,7 +18,7 @@ Clustome is a powerful clustering visualization tool designed for researchers an
 
 2. Clone the Repository
 ```bash
-git clone https://github.com/vivekdhara/clustome.git
+git clone https://github.com/vivekdhara/ClustomeV1.0
 cd clustome
 ```
 

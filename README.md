@@ -56,4 +56,5 @@ python setup.py build
 
 3. Find the executable in the build folder.
 
-
+## Support
+If you encounter any issues or have questions, please open an issue on this GitHub repository.

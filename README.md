@@ -1,2 +1,59 @@
-# ClustomeV1.0
-Clustome Dec 2024
+# Clustome
+
+
+Clustome is a powerful clustering visualization tool designed for researchers and data scientists to analyze high-dimensional biological data.
+
+# Features
+- Interactive data visualization
+- Multiple clustering algorithms (PCA, t-SNE, UMAP, PLS-DA)
+- Covariate adjustment
+- Feature selection
+- Customizable plot options
+- Support for various file formats (CSV, XLSX, AnnData)
+
+
+## Installation
+
+1. Ensure you have Python installed on your system. If not, download and install it from python.org.
+
+2. Clone the Repository
+```bash
+git clone https://github.com/vivekdhara/clustome.git
+cd clustome
+```
+
+3. Using Conda
+```bash
+conda create -n clustome_env python=3.8
+
+conda activate clustome_env
+
+conda install --file requirements.txt
+
+```
+OR
+ 
+
+Using Pip
+```bash
+
+pip install -r requirements.txt
+
+```
+
+## Usage
+
+1. Build Executable (.exe)
+(Takes several minutes)
+```bash
+
+python setup.py build
+
+```
+2. Place the Images in the image folder in the Build Directory
+
+
+
+3. Find the executable in the build folder.
+
+

@@ -30,11 +30,34 @@ from numba import NumbaWarning
 import warnings
 
 class DataProcessor(QThread):
+    """
+    A QThread subclass that handles background processing of data for clustering analysis.
+    
+    This class processes data files, performs feature selection, covariate adjustment,
+    scaling, and dimensionality reduction in a separate thread to prevent UI freezing.
+    
+    Signals:
+        finished (object): Emitted when processing is complete, contains the processed data
+        error (str): Emitted when an error occurs during processing
+        progress (int, str): Emitted to update progress, contains percentage and message
+    """
+    
     finished = pyqtSignal(object)
     error = pyqtSignal(str)
     progress = pyqtSignal(int, str)
 
     def __init__(self, data_file, metadata_file, covariates, pasted_features=None, algorithm='PCA',algorithm_params=None):
+        """
+        Initialize the DataProcessor.
+
+        Args:
+            data_file (str): Path to the main data file (CSV, XLSX, or AnnData)
+            metadata_file (str): Path to the metadata file
+            covariates (list): List of covariate names to adjust for
+            pasted_features (list, optional): List of specific features to analyze
+            algorithm (str, optional): Dimensionality reduction algorithm to use. Defaults to 'PCA'
+            algorithm_params (dict, optional): Parameters for the chosen algorithm
+        """
         super().__init__()
         self.data_file = data_file
         self.metadata_file = metadata_file
@@ -44,6 +67,21 @@ class DataProcessor(QThread):
         self.algorithm_params = algorithm_params or {}
 
     def run(self):
+        """
+        Execute the data processing pipeline in a separate thread.
+        
+        This method:
+        1. Loads and validates the data
+        2. Performs feature selection if specified
+        3. Adjusts for covariates if any are selected
+        4. Scales the data
+        5. Performs dimensionality reduction
+        6. Emits progress updates throughout the process
+        
+        Raises:
+            ValueError: If specified features don't exist in the dataset
+            Exception: For any other processing errors
+        """
         try:
             total_rows = 0  # Will be set after loading data
             processed_rows = 0
@@ -186,7 +224,22 @@ class DataProcessor(QThread):
             self.error.emit(str(e))
 
 class MainWindow(QMainWindow):
+    """
+    Main application window for the clustering visualization tool.
+    
+    This class implements the main GUI of the application, including:
+    - Header with navigation and branding
+    - Multiple pages for data input and visualization
+    - Footer with additional information
+    - Theme and styling management
+    """
+
     def __init__(self):
+        """
+        Initialize the main window.
+        
+        Sets up the window title, initializes the theme, and creates the UI.
+        """
         super().__init__()
         self.setWindowTitle('Clustering App')
         self.feature_selection_enabled = False
@@ -194,6 +247,15 @@ class MainWindow(QMainWindow):
         self.setup_ui()
 
     def setup_theme(self):
+        """
+        Configure the application's visual theme.
+        
+        Sets up:
+        - Font sizes for different UI elements
+        - Color scheme
+        - CSS styles for various widgets
+        - Application-wide font settings
+        """
         # Define standard font sizes
         self.FONT_SIZES = {
             'title': 36,
@@ -268,7 +330,17 @@ class MainWindow(QMainWindow):
         QApplication.setFont(self.app_font)
 
     def setup_ui(self):
+        """
+        Create and configure the main user interface.
         
+        Sets up:
+        - Window size and maximization
+        - Font configurations
+        - Central widget and main layout
+        - Header
+        - Content widget for different pages
+        - Initial page setup
+        """
         self.setGeometry(100, 100, 1200, 800)
         # self.centralWidget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         
@@ -286,43 +358,26 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.central_widget)
         self.layout = QVBoxLayout(self.central_widget)
 
-
-
-
         self.create_header()
 
-
-
-        
         self.content_widget = QStackedWidget()
         self.layout.addWidget(self.content_widget)
 
         self.setup_page1()
         QTimer.singleShot(0, self.deferred_init)
 
-
-
-        
-    def resize_table_to_contents(self):
-        vh = self.table.verticalHeader()
-        hh = self.table.horizontalHeader()
-        size = QtCore.QSize(hh.length() + 40, vh.length() + 40)
-        self.resize(size)[5]
-
-    def create_section_frame(self, layout):
-        frame = QFrame()
-        frame.setLayout(layout)
-        frame.setStyleSheet("""
-            QFrame {
-                background-color: #E6F3FF;
-                border-radius: 15px;
-                margin: 10px;
-                padding: 15px;
-            }
-        """)
-        return frame
-
     def create_header(self):
+        """
+        Create the application header.
+        
+        The header includes:
+        - Animated GIF logo
+        - Navigation buttons (Home and Tutorial)
+        - Styling and layout configuration
+        
+        Returns:
+            QFrame: The configured header frame
+        """
         header = QFrame(self)
         header.setFixedHeight(150)  # Set fixed height for header
         header.setStyleSheet("""
@@ -454,6 +509,16 @@ class MainWindow(QMainWindow):
         return image_container
 
     def create_footer(self):
+        """
+        Create the application footer.
+        
+        The footer includes:
+        - Footer images/logos
+        - Styling and layout configuration
+        
+        Returns:
+            QFrame: The configured footer frame
+        """
         footer = QFrame()
         footer.setStyleSheet("""
         QFrame {
@@ -484,6 +549,16 @@ class MainWindow(QMainWindow):
         return footer
     
     def setup_page1(self):
+        """
+        Create and configure the first page of the application.
+        
+        This page includes:
+        - Welcome message
+        - Feature overview
+        - Navigation button
+        - Placeholder image
+        - Scrollable content area
+        """
         # Create main page widget and scroll area
         page1 = QWidget()
         scroll_area = QScrollArea()
@@ -558,6 +633,16 @@ class MainWindow(QMainWindow):
         self.setup_page4()
 
     def setup_page2(self):
+        """
+        Create and configure the second page of the application.
+        
+        This page includes:
+        - File format selection
+        - Data file upload
+        - Metadata file upload
+        - File preview tables
+        - Navigation controls
+        """
         page2 = QWidget()
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
@@ -787,6 +872,16 @@ class MainWindow(QMainWindow):
         self.algorithm_options_layout.addLayout(option_layout)
 
     def setup_page3(self):
+        """
+        Create and configure the third page of the application.
+        
+        This page includes:
+        - Covariate selection
+        - Feature selection
+        - Algorithm selection
+        - Parameter configuration
+        - Navigation controls
+        """
         self.page3 = QWidget()
         layout = QVBoxLayout(self.page3)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -1001,6 +1096,16 @@ class MainWindow(QMainWindow):
                 self.feature_text_box.clear()
 
     def setup_page4(self):
+        """
+        Create and configure the fourth page of the application.
+        
+        This page includes:
+        - Visualization plot
+        - Plot customization controls
+        - Coloring options
+        - Confidence interval settings
+        - Export options
+        """
         page4 = QWidget()
         layout = QVBoxLayout(page4)
         layout.setContentsMargins(20, 20, 20, 0)
@@ -1427,6 +1532,15 @@ class MainWindow(QMainWindow):
                 )
 
     def update_plot(self, result):
+        """
+        Update the visualization plot with new data.
+        
+        Args:
+            result (tuple): Contains (X_reduced, variance_info, algorithm)
+                - X_reduced: The reduced dimensionality data
+                - variance_info: Information about explained variance (for PCA)
+                - algorithm: The algorithm used for reduction
+        """
         # First, store the result and unpack it
         self.last_result = result
         X_reduced, variance_info, algorithm = result
@@ -1720,10 +1834,20 @@ class MainWindow(QMainWindow):
         self.plot_html = fig.to_html(include_plotlyjs='cdn')
 
     def update_plot_colors(self):
+        """
+        Update the plot's color scheme based on current settings.
+        
+        Reapplies the current coloring mode to the existing plot data.
+        """
         if hasattr(self, 'last_result'):
             self.update_plot(self.last_result)
 
     def update_plot_ticks(self):
+        """
+        Update the plot's axis ticks based on slider values.
+        
+        Updates both the display labels and the actual plot configuration.
+        """
         # Update the labels
         self.xticks_value_label.setText(str(self.xticks_slider.value()))
         self.yticks_value_label.setText(str(self.yticks_slider.value()))
@@ -1733,9 +1857,19 @@ class MainWindow(QMainWindow):
             self.update_plot(self.last_result)
 
     def go_to_page2(self):
+        """
+        Navigate to the second page of the application.
+        
+        Updates the content widget to display the file selection page.
+        """
         self.content_widget.setCurrentIndex(1)
 
     def update_file_selection(self):
+        """
+        Update the file selection interface based on selected format.
+        
+        Enables/disables metadata file selection based on the chosen file format.
+        """
         selected_format = self.format_group.checkedButton().text()
         if selected_format == "AnnData":
             self.metadata_button.setEnabled(False)
@@ -1745,6 +1879,14 @@ class MainWindow(QMainWindow):
             self.metadata_file_label.setText("No file selected")
 
     def select_file(self, file_type):
+        """
+        Handle file selection dialog and processing.
+        
+        Args:
+            file_type (str): Type of file being selected ('data' or 'metadata')
+            
+        Shows a file dialog and processes the selected file based on its type.
+        """
         selected_format = self.format_group.checkedButton().text()
         file_filter = ""
         if selected_format == "CSV":
@@ -1772,6 +1914,14 @@ class MainWindow(QMainWindow):
                 self.update_preview(file_name, getattr(self, f"{file_type}_preview"))
 
     def process_anndata(self, file_name):
+        """
+        Process an AnnData file and update the UI.
+        
+        Args:
+            file_name (str): Path to the AnnData file
+            
+        Extracts data and metadata from the AnnData file and updates the preview tables.
+        """
         import anndata
         adata = anndata.read_h5ad(file_name)
         
@@ -1786,6 +1936,15 @@ class MainWindow(QMainWindow):
         self.metadata_file = metadata
 
     def update_preview(self, data, preview_widget):
+        """
+        Update the preview table with data.
+        
+        Args:
+            data (DataFrame or str): Data to display or path to data file
+            preview_widget (QWidget): Widget to display the preview table
+            
+        Creates and configures a table widget to display the data preview.
+        """
         if isinstance(data, str):
             if data.endswith('.csv'):
                 df = pd.read_csv(data)
@@ -1852,6 +2011,14 @@ class MainWindow(QMainWindow):
         preview_widget.layout().addWidget(table)
 
     def setup_table_style(self, table):
+        """
+        Apply styling to a table widget.
+        
+        Args:
+            table (QTableWidget): The table widget to style
+            
+        Applies consistent styling to the table including colors, borders, and fonts.
+        """
         table.setStyleSheet(f"""
             QTableWidget {{
                 background-color: white;
@@ -1874,6 +2041,11 @@ class MainWindow(QMainWindow):
         """)
 
     def go_to_page3(self):
+        """
+        Navigate to the third page of the application.
+        
+        Updates the content widget to display the analysis configuration page.
+        """
         if hasattr(self, 'data_file'):
             if self.format_group.checkedButton().text() == "AnnData":
                 metadata = self.metadata_file
@@ -1893,6 +2065,11 @@ class MainWindow(QMainWindow):
             self.content_widget.setCurrentIndex(2)
 
     def go_to_page4(self):
+        """
+        Navigate to the fourth page of the application.
+        
+        Initiates data processing and updates the content widget to display the visualization page.
+        """
         try:
             selected_covariates = [checkbox.text() for checkbox in self.page3.findChildren(QCheckBox) 
                                  if checkbox.isChecked() and checkbox != self.feature_checkbox]
@@ -1928,16 +2105,41 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Failed to start processing: {str(e)}")
 
     def handle_processing_error(self, error_message):
+        """
+        Handle errors during data processing.
+        
+        Args:
+            error_message (str): The error message to display
+            
+        Shows an error dialog with the error message and closes the progress dialog.
+        """
         if hasattr(self, 'progress_dialog'):
             self.progress_dialog.close()
         QMessageBox.critical(self, "Error", f"Processing failed: {error_message}")
 
     def update_progress(self, value, message):
+        """
+        Update the progress dialog with current status.
+        
+        Args:
+            value (int): Current progress percentage
+            message (str): Status message to display
+            
+        Updates the progress dialog with the current processing status.
+        """
         if hasattr(self, 'progress_dialog'):
             self.progress_dialog.setValue(value)
             self.progress_dialog.setLabelText(f"{message}\nProgress: {value}%")
 
     def toggle_gene_input(self, button):
+        """
+        Toggle the gene input field based on coloring mode.
+        
+        Args:
+            button (QRadioButton): The button that triggered the toggle
+            
+        Enables/disables the gene input field based on the selected coloring mode.
+        """
         is_gene_based = self.coloring_group.checkedId() == 1
         self.gene_input.setEnabled(is_gene_based)
         self.recolor_button.setEnabled(is_gene_based)
@@ -1947,12 +2149,25 @@ class MainWindow(QMainWindow):
             self.update_plot(self.last_result)
 
     def update_gene_coloring(self):
+        """
+        Update the plot coloring based on gene expression.
+        
+        Updates the visualization to color points based on the selected gene's expression values.
+        """
         if hasattr(self, 'last_result') and self.coloring_group.checkedId() == 1:
             gene_name = self.gene_input.toPlainText().strip()
             if gene_name:  # Only update if there's a gene name entered
                 self.update_plot(self.last_result)
 
     def update_algorithm_parameters(self, algorithm):
+        """
+        Update the algorithm parameter controls based on selected algorithm.
+        
+        Args:
+            algorithm (str): The selected dimensionality reduction algorithm
+            
+        Shows/hides and configures parameter controls specific to the selected algorithm.
+        """
         # Clear existing parameters
         for i in reversed(range(self.algorithm_params_layout.count())):
             widget = self.algorithm_params_layout.itemAt(i).widget()
@@ -2064,6 +2279,14 @@ class MainWindow(QMainWindow):
         self.algorithm_params_layout.addStretch()
 
     def validate_algorithm_parameters(self):
+        """
+        Validate the current algorithm parameters.
+        
+        Returns:
+            bool: True if parameters are valid, False otherwise
+            
+        Checks if the current algorithm parameters are within valid ranges.
+        """
         """Validate the parameters for the selected algorithm"""
         algorithm = self.algorithm_combo.currentText()
         
@@ -2110,6 +2333,14 @@ class MainWindow(QMainWindow):
         return True
 
     def update_coloring_options(self, button):
+        """
+        Update the coloring options based on selected mode.
+        
+        Args:
+            button (QRadioButton): The button that triggered the update
+            
+        Shows/hides and configures controls specific to the selected coloring mode.
+        """
         # Hide all parameter widgets first
         self.kmeans_params.hide()
         self.feature_params.hide()
@@ -2156,6 +2387,12 @@ class MainWindow(QMainWindow):
             self.update_plot(self.last_result)
 
     def apply_coloring(self):
+        """
+        Apply the current coloring settings to the plot.
+        
+        Updates the visualization with the current coloring configuration,
+        showing a loading dialog during the process.
+        """
         """Apply the selected coloring options with loading indicator"""
         if hasattr(self, 'last_result'):
             # Show loading dialog
@@ -2174,12 +2411,31 @@ class MainWindow(QMainWindow):
                 loading.close()
 
     def create_styled_button(self, text, size='button'):
+        """
+        Create a styled button with consistent appearance.
+        
+        Args:
+            text (str): Button text
+            size (str, optional): Size category for the button. Defaults to 'button'
+            
+        Returns:
+            QPushButton: The styled button widget
+        """
         button = QPushButton(text)
         button.setFont(QFont(self.app_font.family(), self.FONT_SIZES[size]))
         button.setStyleSheet(self.STYLES['button'])
         return button
 
     def create_styled_frame(self, title=None):
+        """
+        Create a styled frame with optional title.
+        
+        Args:
+            title (str, optional): Title text for the frame
+            
+        Returns:
+            tuple: (QFrame, QVBoxLayout) The frame and its layout
+        """
         frame = QFrame()
         frame.setStyleSheet(self.STYLES['frame'])
         layout = QVBoxLayout(frame)
@@ -2193,11 +2449,27 @@ class MainWindow(QMainWindow):
         return frame, layout
 
     def setup_layout_spacing(self, layout):
+        """
+        Configure consistent spacing for a layout.
+        
+        Args:
+            layout (QLayout): The layout to configure
+            
+        Sets standard spacing and margins for the layout.
+        """
         # Standard spacing for layouts
         layout.setSpacing(10)
         layout.setContentsMargins(15, 15, 15, 15)
 
     def setup_plot_customization_controls(self, parent_layout):
+        """
+        Create plot customization controls.
+        
+        Args:
+            parent_layout (QLayout): The layout to add controls to
+            
+        Creates and configures controls for customizing plot appearance.
+        """
         # Create a frame for plot customization
         customization_frame = QFrame()
         customization_frame.setStyleSheet("""
@@ -2313,6 +2585,14 @@ class MainWindow(QMainWindow):
             self.update_plot(self.last_result)
 
     def setup_confidence_interval_controls(self, parent_layout):
+        """
+        Create confidence interval control widgets.
+        
+        Args:
+            parent_layout (QLayout): The layout to add controls to
+            
+        Creates and configures controls for customizing confidence intervals.
+        """
         # Create a frame for confidence interval controls
         ci_frame = QFrame()
         ci_frame.setStyleSheet("""
@@ -2410,6 +2690,12 @@ class MainWindow(QMainWindow):
         parent_layout.addWidget(ci_frame)
 
     def update_confidence_intervals(self):
+        """
+        Update the confidence interval display.
+        
+        Shows/hides confidence interval controls and updates the visualization
+        based on current settings.
+        """
         # Show/hide CI parameters based on checkbox
         self.ci_params.setVisible(self.ci_checkbox.isChecked())
         
@@ -2424,6 +2710,15 @@ class MainWindow(QMainWindow):
             self.update_plot(self.last_result)
 
     def calculate_confidence_intervals(self, X_reduced):
+        """
+        Calculate confidence intervals for the reduced data.
+        
+        Args:
+            X_reduced (ndarray): The reduced dimensionality data
+            
+        Returns:
+            tuple or None: Confidence interval bounds if enabled, None otherwise
+        """
         if not self.ci_checkbox.isChecked():
             return None
         
@@ -2445,6 +2740,17 @@ class MainWindow(QMainWindow):
             return None
 
     def _bootstrap_ci(self, X_reduced, confidence_level, n_samples):
+        """
+        Calculate bootstrap confidence intervals.
+        
+        Args:
+            X_reduced (ndarray): The reduced dimensionality data
+            confidence_level (float): The confidence level (0-1)
+            n_samples (int): Number of bootstrap samples
+            
+        Returns:
+            tuple: (lower_bound, upper_bound) Confidence interval bounds
+        """
         # Perform bootstrap sampling
         bootstrap_samples = []
         n_points = len(X_reduced)
@@ -2464,6 +2770,16 @@ class MainWindow(QMainWindow):
         return lower_bound, upper_bound
 
     def _normal_ci(self, X_reduced, confidence_level):
+        """
+        Calculate normal distribution confidence intervals.
+        
+        Args:
+            X_reduced (ndarray): The reduced dimensionality data
+            confidence_level (float): The confidence level (0-1)
+            
+        Returns:
+            tuple: (lower_bound, upper_bound) Confidence interval bounds
+        """
         from scipy import stats
         
         mean = np.mean(X_reduced, axis=0)
@@ -2476,6 +2792,16 @@ class MainWindow(QMainWindow):
         return mean - margin, mean + margin
 
     def _students_t_ci(self, X_reduced, confidence_level):
+        """
+        Calculate Student's t-distribution confidence intervals.
+        
+        Args:
+            X_reduced (ndarray): The reduced dimensionality data
+            confidence_level (float): The confidence level (0-1)
+            
+        Returns:
+            tuple: (lower_bound, upper_bound) Confidence interval bounds
+        """
         from scipy import stats
         
         mean = np.mean(X_reduced, axis=0)
@@ -2486,10 +2812,6 @@ class MainWindow(QMainWindow):
         margin = t_score * (std / np.sqrt(n))
         
         return mean - margin, mean + margin
-
-
-
-
 
 if __name__ == '__main__':
     QPixmapCache.setCacheLimit(100 * 1024)

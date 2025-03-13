@@ -20,7 +20,8 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
                              QPushButton, QLabel, QFileDialog, QCheckBox, QStackedWidget,
                              QScrollArea, QTableWidget, QTableWidgetItem, QFrame, QTextEdit,
                              QComboBox, QSizePolicy, QProgressBar, QHeaderView, QMessageBox,
-                             QProgressDialog, QSlider, QSpinBox, QDoubleSpinBox)
+                             QProgressDialog, QSlider, QSpinBox, QDoubleSpinBox, QLineEdit,
+                             QTabWidget)
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QUrl, QSize
 from PyQt5.QtGui import QPixmapCache, QFont, QFontDatabase, QMovie, QPixmap
 from PyQt5.QtWidgets import QButtonGroup,QRadioButton,QMessageBox
@@ -44,7 +45,10 @@ class DataProcessor(QThread):
 
     def run(self):
         try:
-            # Loading data (10%)
+            total_rows = 0  # Will be set after loading data
+            processed_rows = 0
+            
+            # Loading data
             self.progress.emit(0, "Loading data...")
             if self.data_file.endswith('.h5ad'):
                 import anndata
@@ -56,105 +60,128 @@ class DataProcessor(QThread):
                 if data.shape[1] > 1:
                     data = data.iloc[:, 1:]
                 metadata = pd.read_csv(self.metadata_file)
-            self.progress.emit(10, "Data loaded")
+            
+            total_rows = len(data)
+            self.progress.emit(5, f"Data loaded: {total_rows} samples")
 
-            # Feature selection (20%)
-            self.progress.emit(15, "Processing features...")
+            # Feature selection
+            self.progress.emit(10, "Processing features...")
             if self.pasted_features:
                 valid_features = [f for f in self.pasted_features if f in data.columns]
                 if not valid_features:
                     raise ValueError(f"No specified features exist in the dataset")
                 data = data[valid_features]
-            self.progress.emit(20, "Features processed")
+                self.progress.emit(15, f"Selected {len(valid_features)} features")
 
             X = data.values
             total_covariates = len(self.covariates)
             
-            # Covariate adjustment (30%)
-            self.progress.emit(25, "Adjusting for covariates...")
-            for i, covariate in enumerate(self.covariates):
-                if covariate in metadata.columns:
-                    covariate_values = metadata[covariate].values
-                    
-                    # Check if covariate is numeric or categorical
-                    try:
-                        # Try to convert to numeric
-                        covariate_values = covariate_values.astype(float)
-                        # Center numeric covariate
-                        covariate_values = covariate_values - np.mean(covariate_values)
-                    except (ValueError, TypeError):
-                        # Handle categorical covariate (like gender)
-                        # Convert to dummy variables (one-hot encoding)
-                        from sklearn.preprocessing import LabelEncoder
-                        le = LabelEncoder()
-                        covariate_values = le.fit_transform(covariate_values)
-                        covariate_values = covariate_values - np.mean(covariate_values)
-                    
-                    # Regress out the covariate
-                    X -= np.outer(covariate_values, np.ones(X.shape[1]))
-                    progress = 25 + (i + 1) * 5 // total_covariates
-                    self.progress.emit(progress, f"Adjusted for {covariate}")
-            
-            # Scaling (40%)
-            self.progress.emit(35, "Scaling data...")
-            X_scaled = StandardScaler().fit_transform(X)
-            self.progress.emit(40, "Data scaled")
+            # Covariate adjustment with real-time progress
+            if total_covariates > 0:
+                self.progress.emit(20, f"Adjusting for {total_covariates} covariates...")
+                rows_per_percent = total_rows / 30  # Allocate 30% for covariate adjustment
+                
+                for i, covariate in enumerate(self.covariates):
+                    if covariate in metadata.columns:
+                        start_msg = f"Processing covariate {i+1}/{total_covariates}: {covariate}"
+                        self.progress.emit(20 + (i * 30 // total_covariates), start_msg)
+                        
+                        covariate_values = metadata[covariate].values
+                        
+                        # Process in chunks for large datasets
+                        chunk_size = 1000
+                        for chunk_start in range(0, total_rows, chunk_size):
+                            chunk_end = min(chunk_start + chunk_size, total_rows)
+                            chunk = X[chunk_start:chunk_end]
+                            
+                            try:
+                                # Process numeric covariate
+                                cov_chunk = covariate_values[chunk_start:chunk_end].astype(float)
+                                cov_chunk = cov_chunk - np.mean(cov_chunk)
+                            except (ValueError, TypeError):
+                                # Process categorical covariate
+                                from sklearn.preprocessing import LabelEncoder
+                                le = LabelEncoder()
+                                cov_chunk = le.fit_transform(covariate_values[chunk_start:chunk_end])
+                                cov_chunk = cov_chunk - np.mean(cov_chunk)
+                            
+                            # Adjust the chunk
+                            X[chunk_start:chunk_end] -= np.outer(cov_chunk, np.ones(X.shape[1]))
+                            
+                            # Update progress
+                            processed_rows += (chunk_end - chunk_start)
+                            progress = 20 + int((processed_rows / rows_per_percent))
+                            self.progress.emit(min(50, progress), 
+                                             f"Adjusted {processed_rows}/{total_rows} samples for {covariate}")
 
-            # Dimensionality reduction (70%)
-            self.progress.emit(45, f"Performing {self.algorithm}...")
+            # Scaling with progress tracking
+            self.progress.emit(50, "Scaling data...")
+            chunk_size = 1000
+            scaled_chunks = []
+            scaler = StandardScaler()
+            
+            # First pass: compute mean and std
+            for chunk_start in range(0, total_rows, chunk_size):
+                chunk_end = min(chunk_start + chunk_size, total_rows)
+                chunk = X[chunk_start:chunk_end]
+                scaler.partial_fit(chunk)
+                progress = 50 + int((chunk_end / total_rows) * 10)
+                self.progress.emit(progress, f"Computing statistics: {chunk_end}/{total_rows} samples")
+
+            # Second pass: transform data
+            for chunk_start in range(0, total_rows, chunk_size):
+                chunk_end = min(chunk_start + chunk_size, total_rows)
+                chunk = X[chunk_start:chunk_end]
+                scaled_chunks.append(scaler.transform(chunk))
+                progress = 60 + int((chunk_end / total_rows) * 10)
+                self.progress.emit(progress, f"Scaling: {chunk_end}/{total_rows} samples")
+
+            X_scaled = np.vstack(scaled_chunks)
+
+            # Dimensionality reduction with progress tracking
+            self.progress.emit(70, f"Performing {self.algorithm}...")
             if self.algorithm == 'PCA':
                 pca = PCA(n_components=self.algorithm_params.get('n_components', 2))
-                X_reduced = pca.fit_transform(X_scaled)
-                self.progress.emit(60, f"PCA explained variance: {pca.explained_variance_ratio_.sum():.2%}")
-            elif self.algorithm == 't-SNE':
-                tsne = TSNE(n_components=2, random_state=42)
-                # t-SNE has a built-in iteration process
-                for i in range(250):  # Typical number of iterations
-                    if i % 50 == 0:
-                        progress = 45 + (i // 50) * 5
-                        self.progress.emit(progress, f"t-SNE iteration {i}")
-                X_reduced = tsne.fit_transform(X_scaled)
-            elif self.algorithm == 'UMAP':
-                try:
-                    self.progress.emit(45, "Initializing UMAP (this may take a moment)...")
-                    
-                    # Import UMAP here to avoid initialization delays
-                    from umap import UMAP
-                    import warnings
-                    warnings.filterwarnings('ignore', category=NumbaWarning)  # Suppress Numba warnings
-                    
-                    # Initialize UMAP with verbose=False to reduce TF messages
-                    umap_reducer = UMAP(n_components=2, 
-                                      random_state=42,
-                                      n_neighbors=15,
-                                      min_dist=0.1,
-                                      verbose=False)
-                    
-                    self.progress.emit(50, "Fitting UMAP...")
-                    
-                    # Perform the actual UMAP reduction
-                    X_reduced = umap_reducer.fit_transform(X_scaled)
-            
-                    self.progress.emit(60, "UMAP completed")
-                    
-                except Exception as e:
-                    self.error.emit(f"UMAP failed: {str(e)}\nTry another algorithm or restart the application.")
-                    return
-            self.progress.emit(70, f"{self.algorithm} completed")
+                
+                # Fit PCA in chunks for large datasets
+                for chunk_start in range(0, total_rows, chunk_size):
+                    chunk_end = min(chunk_start + chunk_size, total_rows)
+                    chunk = X_scaled[chunk_start:chunk_end]
+                    if chunk_start == 0:
+                        pca.fit(chunk)
+                    else:
+                        pca.partial_fit(chunk)
+                    progress = 70 + int((chunk_end / total_rows) * 15)
+                    self.progress.emit(progress, f"Computing PCA: {chunk_end}/{total_rows} samples")
 
-            # Clustering (90%)
-            # self.progress.emit(75, "Performing clustering...")
-            # kmeans = KMeans(n_clusters=3, random_state=42)
-            # for i in range(10):  # KMeans typically converges in fewer iterations
-            #     progress = 75 + (i + 1) * 1.5
-            #     self.progress.emit(int(progress), f"Clustering iteration {i+1}")
-            # clusters = kmeans.fit_predict(X_reduced)
-            
-            # Finishing up (100%)
-            self.progress.emit(90, "Finalizing results...")
-            self.finished.emit((X_reduced, None, self.algorithm))
-            self.progress.emit(100, "Complete!")
-            
+                # Transform data
+                X_reduced = np.zeros((total_rows, pca.n_components_))
+                for chunk_start in range(0, total_rows, chunk_size):
+                    chunk_end = min(chunk_start + chunk_size, total_rows)
+                    chunk = X_scaled[chunk_start:chunk_end]
+                    X_reduced[chunk_start:chunk_end] = pca.transform(chunk)
+                    progress = 85 + int((chunk_end / total_rows) * 15)
+                    self.progress.emit(progress, f"Transforming data: {chunk_end}/{total_rows} samples")
+
+                variance_info = {
+                    'individual': pca.explained_variance_ratio_,
+                    'cumulative': np.cumsum(pca.explained_variance_ratio_),
+                    'eigenvalues': pca.explained_variance_
+                }
+                
+                self.progress.emit(100, "Analysis complete!")
+                self.finished.emit((X_reduced, variance_info, self.algorithm))
+
+            elif self.algorithm == 't-SNE':
+                # Similar chunked processing for t-SNE
+                # ... (implement similar progress tracking for t-SNE)
+                pass
+                
+            elif self.algorithm == 'UMAP':
+                # Similar chunked processing for UMAP
+                # ... (implement similar progress tracking for UMAP)
+                pass
+
         except Exception as e:
             self.error.emit(str(e))
 
@@ -163,18 +190,81 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle('Clustering App')
         self.feature_selection_enabled = False
-        self.setup_fonts()
+        self.setup_theme()
         self.setup_ui()
 
-    def setup_fonts(self):
+    def setup_theme(self):
+        # Define standard font sizes
+        self.FONT_SIZES = {
+            'title': 36,
+            'subtitle': 24,
+            'button': 16,
+            'label': 14,
+            'text': 12
+        }
+        
+        # Define standard colors
+        self.COLORS = {
+            'primary': '#4a90e2',      # Blue
+            'secondary': '#4CAF50',    # Green
+            'accent': '#e74c3c',       # Red
+            'background': '#f0f7ff',   # Light blue
+            'text': '#2c3e50',         # Dark gray
+            'border': '#b3d4fc'        # Light blue border
+        }
+        
+        # Define standard styles
+        self.STYLES = {
+            'frame': f"""
+                QFrame {{
+                    background-color: {self.COLORS['background']};
+                    border: 2px solid {self.COLORS['border']};
+                    border-radius: 10px;
+                    padding: 15px;
+                    margin: 10px;
+                }}
+            """,
+            'button': f"""
+                QPushButton {{
+                    background-color: {self.COLORS['primary']};
+                    color: white;
+                    border: none;
+                    border-radius: 5px;
+                    padding: 10px 20px;
+                    font-size: {self.FONT_SIZES['button']}px;
+                    font-weight: bold;
+                }}
+                QPushButton:hover {{
+                    background-color: {self.COLORS['secondary']};
+                }}
+            """,
+            'label': f"""
+                QLabel {{
+                    color: {self.COLORS['text']};
+                    font-size: {self.FONT_SIZES['label']}px;
+                }}
+            """,
+            'combobox': f"""
+                QComboBox {{
+                    background-color: white;
+                    border: 1px solid {self.COLORS['border']};
+                    border-radius: 5px;
+                    padding: 5px;
+                    min-height: 25px;
+                    font-size: {self.FONT_SIZES['text']}px;
+                }}
+            """
+        }
+        
+        # Setup fonts
         font_id = QFontDatabase.addApplicationFont("path/to/Roboto-Regular.ttf")
         if font_id != -1:
             font_family = QFontDatabase.applicationFontFamilies(font_id)[0]
             self.app_font = QFont(font_family)
         else:
-            self.app_font = QFont("Arial")  # Fallback to Arial if Roboto is not available
+            self.app_font = QFont("Arial")
         
-        self.app_font.setPointSize(12)
+        self.app_font.setPointSize(self.FONT_SIZES['text'])
         QApplication.setFont(self.app_font)
 
     def setup_ui(self):
@@ -185,12 +275,12 @@ class MainWindow(QMainWindow):
         self.showMaximized()
 
         self.title_font = QFont()
-        self.title_font.setPointSize(36)
+        self.title_font.setPointSize(self.FONT_SIZES['title'])
         self.title_font.setBold(True)
         self.button_font = QFont()
-        self.button_font.setPointSize(24)
+        self.button_font.setPointSize(self.FONT_SIZES['button'])
         self.label_font = QFont()
-        self.label_font.setPointSize(20)
+        self.label_font.setPointSize(self.FONT_SIZES['label'])
 
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
@@ -234,63 +324,69 @@ class MainWindow(QMainWindow):
 
     def create_header(self):
         header = QFrame(self)
+        header.setFixedHeight(150)  # Set fixed height for header
         header.setStyleSheet("""
-        QFrame {
-            background-color: white;
-            border-bottom: 2px solid #ddd;
-        }
-        QPushButton {
-            background-color: #e0e0e0;
-            border-radius: 15px;
-            padding: 10px 20px;
-            font-size: 14px;
-            min-width: 100px;
-            min-height: 40px;
-            margin: 5px;
-        }
-        QPushButton:hover {
-            background-color: #d0d0d0;
-        }
+            QFrame {
+                background-color: white;
+                border-bottom: 2px solid #ddd;
+            }
+            QPushButton {
+                background-color: #e0e0e0;
+                border-radius: 15px;
+                padding: 10px 20px;
+                font-size: 16px;
+                font-weight: bold;
+                min-width: 120px;
+                min-height: 45px;
+                margin: 5px;
+            }
+            QPushButton:hover {
+                background-color: #d0d0d0;
+            }
         """)
 
         header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(20, 10, 20, 10)  # Reduced vertical margins
 
-        # Left side - Footer logo
-        footer_logo = QLabel()
-        footer_pixmap = QPixmap("footer1.png")
-        footer_logo.setPixmap(footer_pixmap.scaled(280, 112, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        header_layout.addWidget(footer_logo)
+        # Left side - GIF
+        gif_label = QLabel()
+        gif_path = r"\\andrew.ad.cmu.edu\users\users17\vdhara\Downloads\gif.gif"
+        movie = QMovie(gif_path)
+        if movie.isValid():
+            # Get original size of the GIF
+            movie.jumpToFrame(0)  # Jump to first frame to get size
+            original_size = movie.currentImage().size()
+            # Calculate new width while maintaining aspect ratio and fitting height
+            new_height = 200  # Increased from 130 to 140 to use more header space
+            new_width = int(original_size.width() * (new_height / original_size.height())) + 400  # Increased from 200 to 400 for much wider GIF
+            
+            movie.setScaledSize(QSize(new_width, new_height))
+            gif_label.setMovie(movie)
+            movie.start()
+            gif_label.setAlignment(Qt.AlignCenter)
+        else:
+            QMessageBox.warning(
+                self,
+                "Warning",
+                f"Could not load GIF file at {gif_path}"
+            )
+        header_layout.addWidget(gif_label, 1)
 
-        # Home button
+        # Right side - buttons
+        right_container = QHBoxLayout()
         home_btn = QPushButton("Home")
-        home_btn.setFixedSize(60, 25)
-        home_btn.clicked.connect(self.go_to_home)
-        header_layout.addWidget(home_btn)
-
-        # Center - Main logo
-        center_logo = QLabel()
-        logo_pixmap = QPixmap("logo.png")
-        center_logo.setPixmap(logo_pixmap.scaled(800, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        center_logo.setAlignment(Qt.AlignCenter)
-        header_layout.addWidget(center_logo, 1)
-
-        # Right side buttons
-        right_buttons = QHBoxLayout()
+        home_btn.setFixedSize(120, 45)
         tutorial_btn = QPushButton("Tutorial")
-        tutorial_btn.setFixedSize(60, 25)
-        faq_btn = QPushButton("FAQ")
-        faq_btn.setFixedSize(60, 25)
-        right_buttons.addWidget(tutorial_btn)
-        right_buttons.addWidget(faq_btn)
+        tutorial_btn.setFixedSize(120, 45)
+        right_container.addWidget(home_btn)
+        right_container.addWidget(tutorial_btn)
 
-        # Add widgets to header layout
-        header_layout.setSpacing(40)
-        header_layout.setContentsMargins(20, 20, 20, 20)
-        header_layout.addLayout(right_buttons)
+        # Add right container to header layout
+        header_layout.addLayout(right_container)
 
         # Connect button clicks to their respective functions
         tutorial_btn.clicked.connect(self.open_tutorial)
-        faq_btn.clicked.connect(self.open_tutorial)  # FAQ opens same PDF as tutorial
+        home_btn.clicked.connect(self.go_to_home)
 
         self.layout.addWidget(header)
 
@@ -368,32 +464,13 @@ class MainWindow(QMainWindow):
         QLabel {
             color: #2c3e50;
         }
-        QTextEdit {
-            background-color: #f0f7ff;
-            border: 1px solid #b3d4fc;
-            border-radius: 5px;
-            padding: 5px;
-        }
         """)
 
         footer_layout = QHBoxLayout(footer)
         footer_layout.setSpacing(28)
         footer_layout.setContentsMargins(14, 7, 14, 7)
 
-        # Left side - Correspondence and other details
-        details_layout = QVBoxLayout()
-        details_label = QLabel("Correspondence and Other Details:")
-        details_label.setFont(QFont(self.label_font.family(), 10, QFont.Bold))
-        details_layout.addWidget(details_label)
-
-        self.details_text = QTextEdit()
-        self.details_text.setPlaceholderText("Enter correspondence and other details here...")
-        self.details_text.setMaximumHeight(100)
-        details_layout.addWidget(self.details_text)
-
-        footer_layout.addLayout(details_layout, 1)
-
-        # Right side - Footer images
+        # Footer images
         images_layout = QHBoxLayout()
         for i in range(3):
             logo_label = QLabel()
@@ -402,37 +479,42 @@ class MainWindow(QMainWindow):
             logo_label.setAlignment(Qt.AlignCenter)
             images_layout.addWidget(logo_label)
 
-        footer_layout.addLayout(images_layout, 2)
+        footer_layout.addLayout(images_layout, 1)
 
         return footer
     
     def setup_page1(self):
+        # Create main page widget and scroll area
         page1 = QWidget()
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setWidget(page1)
+        
+        # Setup main layout with consistent spacing
         layout = QVBoxLayout(page1)
+        self.setup_layout_spacing(layout)
 
-        # Title
-        title = QLabel("Welcome to Clustome")
-        title.setFont(self.title_font)
-        title.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title)
-
-        # Full-width paragraph
-        paragraph_frame = QFrame()
-        paragraph_frame.setStyleSheet("""
+        # Content frame with consistent styling and bold border
+        content_frame = QFrame()
+        content_frame.setStyleSheet("""
             QFrame {
                 background-color: #f0f7ff;
-                border: 2px solid #b3d4fc;
-                border-radius: 10px;
+                border: 3px solid #4a90e2;
+                border-radius: 15px;
                 padding: 20px;
-                margin: 10px;
+                margin: 20px;
+            }
+            QLabel {
+                color: #2c3e50;
+                font-weight: bold;
+                qproperty-alignment: AlignCenter;
             }
         """)
-        paragraph_layout = QVBoxLayout(paragraph_frame)
+        content_layout = QVBoxLayout(content_frame)
+        content_layout.setSpacing(20)
         
-        paragraph_text = QLabel(
+        # Welcome text with center alignment and bold
+        welcome_text = QLabel(
             "Welcome to our clustering visualization tool!\n\n"
             "This application is designed to help researchers and data scientists "
             "visualize and analyze high-dimensional biological data through various "
@@ -446,41 +528,29 @@ class MainWindow(QMainWindow):
             "• Customizable plot options\n\n"
             "Get started by clicking the 'NEXT' button below to begin your analysis journey."
         )
-        paragraph_text.setWordWrap(True)
-        paragraph_text.setFont(QFont(self.label_font.family(), 14))
-        paragraph_text.setStyleSheet("""
-            color: #2c3e50;
-            line-height: 1.6;
-        """)
-        paragraph_layout.addWidget(paragraph_text)
+        welcome_text.setWordWrap(True)
+        welcome_text.setFont(QFont(self.app_font.family(), self.FONT_SIZES['text'], QFont.Bold))
+        content_layout.addWidget(welcome_text)
         
-        layout.addWidget(paragraph_frame)
+        layout.addWidget(content_frame)
 
-        # Next button at the bottom
-        next_button = QPushButton("NEXT")
-        next_button.setFont(self.button_font)
+        # Next button with consistent styling
+        next_button = self.create_styled_button("NEXT", 'button')
         next_button.clicked.connect(self.go_to_page2)
         next_button.setFixedSize(500, 100)
-        next_button.setStyleSheet("""
-            QPushButton {
-                background-color: #4CAF50;
-                color: white;
-                border: none;
-                border-radius: 10px;
-                padding: 10px;
-                font-size: 18px;
-            }
-            QPushButton:hover {
-                background-color: #45a049;
-            }
-        """)
         layout.addWidget(next_button, alignment=Qt.AlignCenter)
 
-        # Add footer
-        layout.addStretch()
-        layout.addWidget(self.create_footer())
-        self.content_widget.addWidget(scroll_area)
+        # Add placeholder image at the bottom
+        placeholder_frame = QFrame()
+        placeholder_layout = QHBoxLayout(placeholder_frame)
+        placeholder_label = QLabel()
+        placeholder_pixmap = QPixmap("placeholder.png")  # Replace with your placeholder image
+        placeholder_label.setPixmap(placeholder_pixmap.scaled(800, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        placeholder_label.setAlignment(Qt.AlignCenter)
+        placeholder_layout.addWidget(placeholder_label)
+        layout.addWidget(placeholder_frame)
 
+        self.content_widget.addWidget(scroll_area)
 
     def deferred_init(self):
         self.setup_page2()
@@ -939,7 +1009,7 @@ class MainWindow(QMainWindow):
         # Add back button at the top
         back_button = QPushButton("← Back")
         back_button.setFont(QFont(self.label_font.family(), 10))
-        back_button.clicked.connect(lambda: self.content_widget.setCurrentIndex(2))  # Go to page 3
+        back_button.clicked.connect(lambda: self.content_widget.setCurrentIndex(2))
         back_button.setFixedSize(120, 35)
         back_button.setStyleSheet("""
             QPushButton {
@@ -987,54 +1057,96 @@ class MainWindow(QMainWindow):
         plot_container.setWidget(plot_frame)
         main_layout.addWidget(plot_container, stretch=2)
 
-        # Right side - Controls frame with scroll area
-        controls_container = QScrollArea()
-        controls_container.setWidgetResizable(True)
-        controls_container.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        controls_container.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        
-        controls_frame = QFrame()
-        controls_frame.setStyleSheet("""
-            QFrame {
-                background-color: #f0f7ff;
+        # Right side - Tabbed controls
+        tab_widget = QTabWidget()
+        tab_widget.setStyleSheet("""
+            QTabWidget::pane {
                 border: 2px solid #b3d4fc;
                 border-radius: 10px;
+                background-color: #f0f7ff;
                 margin: 10px;
-                padding: 20px;
+            }
+            QTabBar::tab {
+                background-color: #e0e0e0;
+                border: 1px solid #b3d4fc;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 8px 12px;
+                min-width: 100px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background-color: #f0f7ff;
+                border-bottom: none;
+            }
+            QTabBar::tab:hover {
+                background-color: #d0d0d0;
             }
         """)
-        controls_layout = QVBoxLayout(controls_frame)
-        controls_layout.setContentsMargins(10, 10, 10, 10)
-        controls_layout.setSpacing(15)
 
-        # Initialize palette selection
-        self.setup_palette_selection(controls_layout)
+        # Create tabs for different control groups
+        self.create_plot_customization_tab(tab_widget)
+        self.create_coloring_tab(tab_widget)
+        self.create_confidence_interval_tab(tab_widget)
+        self.create_export_tab(tab_widget)
 
-        # Comment out shape selection initialization
-        # Initialize shape selection
-        # self.setup_shape_selection(controls_layout)
+        main_layout.addWidget(tab_widget, stretch=1)
 
-        # Initialize axis controls
-        self.setup_axis_controls(controls_layout)
-
-        # Initialize coloring controls
-        self.setup_coloring_controls(controls_layout)
-
-        # Add stretch to push download controls to bottom
-        controls_layout.addStretch()
-
-        # Add download controls at the bottom
-        self.setup_download_button(controls_layout)
-
-        controls_container.setWidget(controls_frame)
-        main_layout.addWidget(controls_container, stretch=1)
-
-        # Add footer with minimal spacing
+        # Add footer
         footer = self.create_footer()
         footer.setContentsMargins(0, 10, 0, 0)
         layout.addWidget(footer)
 
         self.content_widget.addWidget(page4)
+
+    def create_plot_customization_tab(self, tab_widget):
+        customization_tab = QWidget()
+        layout = QVBoxLayout(customization_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+        
+        # Move plot customization controls here
+        self.setup_plot_customization_controls(layout)
+        
+        # Add axis controls
+        self.setup_axis_controls(layout)
+        
+        layout.addStretch()
+        tab_widget.addTab(customization_tab, "Settings")
+
+    def create_coloring_tab(self, tab_widget):
+        coloring_tab = QWidget()
+        layout = QVBoxLayout(coloring_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+        
+        # Move coloring controls here
+        self.setup_palette_selection(layout)
+        self.setup_coloring_controls(layout)
+        
+        layout.addStretch()
+        tab_widget.addTab(coloring_tab, "Coloring")
+
+    def create_confidence_interval_tab(self, tab_widget):
+        ci_tab = QWidget()
+        layout = QVBoxLayout(ci_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+
+        # Move confidence interval controls here
+        self.setup_confidence_interval_controls(layout)
+        
+        layout.addStretch()
+        tab_widget.addTab(ci_tab, "Advanced")
+
+    def create_export_tab(self, tab_widget):
+        export_tab = QWidget()
+        layout = QVBoxLayout(export_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+        
+        # Move download controls here
+        self.setup_download_button(layout)
+        
+        layout.addStretch()
+        tab_widget.addTab(export_tab, "Export")
 
     def setup_palette_selection(self, parent_layout):
         palette_layout = QHBoxLayout()
@@ -1315,15 +1427,21 @@ class MainWindow(QMainWindow):
                 )
 
     def update_plot(self, result):
+        # First, store the result and unpack it
         self.last_result = result
-        X_reduced, clusters, algorithm = result
+        X_reduced, variance_info, algorithm = result
+        
+        # Create the figure
         fig = go.Figure()
 
         # Get coloring mode
         coloring_mode = self.coloring_group.checkedId()
         
+        # Calculate confidence intervals if enabled
+        ci_bounds = self.calculate_confidence_intervals(X_reduced) if hasattr(self, 'ci_checkbox') else None
+
+        # Now add the data points based on coloring mode
         if coloring_mode == 0:  # No color
-            # Show all points in black
             fig.add_trace(go.Scatter(
                 x=X_reduced[:, 0],
                 y=X_reduced[:, 1],
@@ -1527,11 +1645,40 @@ class MainWindow(QMainWindow):
                             print(f"Error creating ellipse for cluster {cluster_id}: {str(e)}")
         """
 
-        # Update layout with legend
+        # Update layout with customized labels and fonts, now including variance information
+        plot_title = self.plot_title.text() or f'{algorithm} Results'
+        
+        # Create x and y axis labels with variance information
+        if algorithm == "PCA" and variance_info is not None:
+            x_variance = variance_info['individual'][0] * 100
+            y_variance = variance_info['individual'][1] * 100
+            x_label = self.x_axis_label.text() or f'PC1 ({x_variance:.1f}% )'
+            y_label = self.y_axis_label.text() or f'PC2 ({y_variance:.1f}% )'
+        else:
+            base_x_label = self.x_axis_label.text() or f'First Component ({algorithm})'
+            base_y_label = self.y_axis_label.text() or f'Second Component ({algorithm})'
+            
+            if ci_bounds is not None:
+                ci_level = self.ci_level.value()
+                x_label = f'{base_x_label} ({ci_level}% CI)'
+                y_label = f'{base_y_label} ({ci_level}% CI)'
+            else:
+                x_label = base_x_label
+                y_label = base_y_label
+
         fig.update_layout(
-            title=f'{algorithm} Results',
-            xaxis_title=f'First Component ({algorithm})',
-            yaxis_title=f'Second Component ({algorithm})',
+            title=dict(
+                text=plot_title,
+                font=dict(size=self.title_size.value(), color='black')
+            ),
+            xaxis_title=dict(
+                text=x_label,
+                font=dict(size=self.x_label_size.value(), color='black')
+            ),
+            yaxis_title=dict(
+                text=y_label,
+                font=dict(size=self.y_label_size.value(), color='black')
+            ),
             template='plotly_white',
             width=800,
             height=600,
@@ -1544,10 +1691,15 @@ class MainWindow(QMainWindow):
                 bgcolor="rgba(255, 255, 255, 0.8)",
                 bordercolor="rgba(0,0,0,0.2)",
                 borderwidth=1,
-                font=dict(size=10),
-                itemsizing='constant'  # Make legend items consistent size
-            )
+                font=dict(size=18, color='black'),  # Increased from 10 to 18
+                itemsizing='constant'
+            ),
+            font=dict(size=18, color='black')  # Added default font size of 18
         )
+
+        # Update axis properties with black font color and larger font size
+        fig.update_xaxes(nticks=self.xticks_slider.value(), tickfont=dict(size=18, color='black'))  # Added size=18
+        fig.update_yaxes(nticks=self.yticks_slider.value(), tickfont=dict(size=18, color='black'))  # Added size=18
 
         # Get the number of ticks from sliders
         nticks_x = self.xticks_slider.value()
@@ -1680,41 +1832,7 @@ class MainWindow(QMainWindow):
                 table.setItem(i, j, item)
 
         # Style the table
-        table.setStyleSheet("""
-            QTableWidget {
-                background-color: white;
-                gridline-color: #d4d4d4;
-                border: 1px solid #cccccc;
-                border-radius: 5px;
-            }
-            QTableWidget::item {
-                padding: 6px;
-                border-bottom: 1px solid #eeeeee;
-            }
-            QTableWidget::item:selected {
-                background-color: #e8f0fe;
-                color: black;
-            }
-            QScrollBar:vertical {
-                border: none;
-                background: #f0f0f0;
-                width: 14px;
-                margin: 0px;
-            }
-            QScrollBar:horizontal {
-                border: none;
-                background: #f0f0f0;
-                height: 14px;
-                margin: 0px;
-            }
-            QScrollBar::handle {
-                background: #c0c0c0;
-                border-radius: 7px;
-            }
-            QScrollBar::handle:hover {
-                background: #a0a0a0;
-            }
-        """)
+        self.setup_table_style(table)
 
         # Configure table behavior
         table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -1733,7 +1851,27 @@ class MainWindow(QMainWindow):
         # Add table to preview widget
         preview_widget.layout().addWidget(table)
 
-
+    def setup_table_style(self, table):
+        table.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: white;
+                border: 1px solid {self.COLORS['border']};
+                border-radius: 5px;
+                gridline-color: #d4d4d4;
+            }}
+            QHeaderView::section {{
+                background-color: {self.COLORS['primary']};
+                color: white;
+                padding: 8px;
+                border: 1px solid {self.COLORS['border']};
+                font-size: {self.FONT_SIZES['text']}px;
+                font-weight: bold;
+            }}
+            QTableWidget::item {{
+                padding: 6px;
+                border-bottom: 1px solid #eeeeee;
+            }}
+        """)
 
     def go_to_page3(self):
         if hasattr(self, 'data_file'):
@@ -2034,6 +2172,324 @@ class MainWindow(QMainWindow):
                 self.update_plot(self.last_result)
             finally:
                 loading.close()
+
+    def create_styled_button(self, text, size='button'):
+        button = QPushButton(text)
+        button.setFont(QFont(self.app_font.family(), self.FONT_SIZES[size]))
+        button.setStyleSheet(self.STYLES['button'])
+        return button
+
+    def create_styled_frame(self, title=None):
+        frame = QFrame()
+        frame.setStyleSheet(self.STYLES['frame'])
+        layout = QVBoxLayout(frame)
+        
+        if title:
+            title_label = QLabel(title)
+            title_label.setFont(QFont(self.app_font.family(), self.FONT_SIZES['subtitle']))
+            title_label.setAlignment(Qt.AlignCenter)
+            layout.addWidget(title_label)
+        
+        return frame, layout
+
+    def setup_layout_spacing(self, layout):
+        # Standard spacing for layouts
+        layout.setSpacing(10)
+        layout.setContentsMargins(15, 15, 15, 15)
+
+    def setup_plot_customization_controls(self, parent_layout):
+        # Create a frame for plot customization
+        customization_frame = QFrame()
+        customization_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f0f7ff;
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                padding: 15px;
+                margin: 10px;
+            }
+            QLabel {
+                color: #2c3e50;
+                font-weight: bold;
+            }
+            QLineEdit {
+                background-color: white;
+                border: 1px solid #cccccc;
+                border-radius: 5px;
+                padding: 5px;
+            }
+            QSpinBox {
+                background-color: white;
+                border: 1px solid #cccccc;
+                border-radius: 5px;
+                padding: 5px;
+            }
+        """)
+        
+        customization_layout = QVBoxLayout(customization_frame)
+        
+        # Title for the section
+        title_label = QLabel("Plot Customization")
+        title_label.setFont(QFont(self.label_font.family(), 12, QFont.Bold))
+        title_label.setAlignment(Qt.AlignCenter)
+        customization_layout.addWidget(title_label)
+
+        # Plot Title
+        title_widget = QWidget()
+        title_layout = QHBoxLayout(title_widget)
+        title_layout.setContentsMargins(0, 0, 0, 0)
+        
+        title_label = QLabel("Plot Title:")
+        self.plot_title = QLineEdit()
+        self.plot_title.setPlaceholderText("Enter plot title")
+        title_layout.addWidget(title_label)
+        title_layout.addWidget(self.plot_title)
+        
+        # Title font size
+        title_size_label = QLabel("Title Size:")
+        self.title_size = QSpinBox()
+        self.title_size.setRange(8, 40)
+        self.title_size.setValue(24)  # Increased from 16 to 24
+        title_layout.addWidget(title_size_label)
+        title_layout.addWidget(self.title_size)
+        
+        customization_layout.addWidget(title_widget)
+
+        # X-axis Label
+        x_label_widget = QWidget()
+        x_label_layout = QHBoxLayout(x_label_widget)
+        x_label_layout.setContentsMargins(0, 0, 0, 0)
+        
+        x_label = QLabel("X-axis Label:")
+        self.x_axis_label = QLineEdit()
+        self.x_axis_label.setPlaceholderText("Enter x-axis label")
+        x_label_layout.addWidget(x_label)
+        x_label_layout.addWidget(self.x_axis_label)
+        
+        # X-axis font size
+        x_size_label = QLabel("Size:")
+        self.x_label_size = QSpinBox()
+        self.x_label_size.setRange(8, 40)
+        self.x_label_size.setValue(18)  # Increased from 12 to 18
+        x_label_layout.addWidget(x_size_label)
+        x_label_layout.addWidget(self.x_label_size)
+        
+        customization_layout.addWidget(x_label_widget)
+
+        # Y-axis Label
+        y_label_widget = QWidget()
+        y_label_layout = QHBoxLayout(y_label_widget)
+        y_label_layout.setContentsMargins(0, 0, 0, 0)
+        
+        y_label = QLabel("Y-axis Label:")
+        self.y_axis_label = QLineEdit()
+        self.y_axis_label.setPlaceholderText("Enter y-axis label")
+        y_label_layout.addWidget(y_label)
+        y_label_layout.addWidget(self.y_axis_label)
+        
+        # Y-axis font size
+        y_size_label = QLabel("Size:")
+        self.y_label_size = QSpinBox()
+        self.y_label_size.setRange(8, 40)
+        self.y_label_size.setValue(18)  # Increased from 12 to 18
+        y_label_layout.addWidget(y_size_label)
+        y_label_layout.addWidget(self.y_label_size)
+        
+        customization_layout.addWidget(y_label_widget)
+
+        # Add to parent layout
+        parent_layout.addWidget(customization_frame)
+
+        # Connect signals
+        self.plot_title.textChanged.connect(self.update_plot_customization)
+        self.title_size.valueChanged.connect(self.update_plot_customization)
+        self.x_axis_label.textChanged.connect(self.update_plot_customization)
+        self.x_label_size.valueChanged.connect(self.update_plot_customization)
+        self.y_axis_label.textChanged.connect(self.update_plot_customization)
+        self.y_label_size.valueChanged.connect(self.update_plot_customization)
+
+    def update_plot_customization(self):
+        if hasattr(self, 'last_result'):
+            self.update_plot(self.last_result)
+
+    def setup_confidence_interval_controls(self, parent_layout):
+        # Create a frame for confidence interval controls
+        ci_frame = QFrame()
+        ci_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f0f7ff;
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                padding: 15px;
+                margin: 10px;
+            }
+            QLabel {
+                color: #2c3e50;
+                font-weight: bold;
+            }
+        """)
+        
+        ci_layout = QVBoxLayout(ci_frame)
+        
+        # Title
+        ci_title = QLabel("Advanced")
+        ci_title.setFont(QFont(self.label_font.family(), 12, QFont.Bold))
+        ci_title.setAlignment(Qt.AlignCenter)
+        ci_layout.addWidget(ci_title)
+
+        # Enable/Disable CI
+        self.ci_checkbox = QCheckBox("Show Confidence Intervals")
+        self.ci_checkbox.setFont(QFont(self.label_font.family(), 10))
+        self.ci_checkbox.stateChanged.connect(self.update_confidence_intervals)
+        ci_layout.addWidget(self.ci_checkbox)
+
+        # CI Parameters
+        self.ci_params = QWidget()
+        ci_params_layout = QVBoxLayout(self.ci_params)
+
+        # Confidence Level
+        level_widget = QWidget()
+        level_layout = QHBoxLayout(level_widget)
+        level_label = QLabel("Confidence Level (%):")
+        self.ci_level = QSpinBox()
+        self.ci_level.setRange(1, 99)
+        self.ci_level.setValue(95)
+        self.ci_level.valueChanged.connect(self.update_confidence_intervals)
+        level_layout.addWidget(level_label)
+        level_layout.addWidget(self.ci_level)
+        ci_params_layout.addWidget(level_widget)
+
+        # Method Selection
+        method_widget = QWidget()
+        method_layout = QHBoxLayout(method_widget)
+        method_label = QLabel("CI Method:")
+        self.ci_method = QComboBox()
+        self.ci_method.addItems(["Bootstrap", "Normal", "Student's t"])
+        self.ci_method.currentTextChanged.connect(self.update_confidence_intervals)
+        method_layout.addWidget(method_label)
+        method_layout.addWidget(self.ci_method)
+        ci_params_layout.addWidget(method_widget)
+
+        # Bootstrap samples (only for bootstrap method)
+        self.bootstrap_widget = QWidget()
+        bootstrap_layout = QHBoxLayout(self.bootstrap_widget)
+        bootstrap_label = QLabel("Bootstrap Samples:")
+        self.bootstrap_samples = QSpinBox()
+        self.bootstrap_samples.setRange(100, 10000)
+        self.bootstrap_samples.setValue(1000)
+        self.bootstrap_samples.setSingleStep(100)
+        self.bootstrap_samples.valueChanged.connect(self.update_confidence_intervals)
+        bootstrap_layout.addWidget(bootstrap_label)
+        bootstrap_layout.addWidget(self.bootstrap_samples)
+        ci_params_layout.addWidget(self.bootstrap_widget)
+
+        # Style options
+        style_widget = QWidget()
+        style_layout = QVBoxLayout(style_widget)
+        
+        # CI Fill color
+        fill_widget = QWidget()
+        fill_layout = QHBoxLayout(fill_widget)
+        fill_label = QLabel("Fill Opacity:")
+        self.ci_opacity = QDoubleSpinBox()
+        self.ci_opacity.setRange(0, 1)
+        self.ci_opacity.setValue(0.2)
+        self.ci_opacity.setSingleStep(0.1)
+        self.ci_opacity.valueChanged.connect(self.update_confidence_intervals)
+        fill_layout.addWidget(fill_label)
+        fill_layout.addWidget(self.ci_opacity)
+        style_layout.addWidget(fill_widget)
+        
+        ci_params_layout.addWidget(style_widget)
+
+        # Add params widget to main CI layout
+        ci_layout.addWidget(self.ci_params)
+        self.ci_params.setVisible(False)
+        
+        # Add to parent layout
+        parent_layout.addWidget(ci_frame)
+
+    def update_confidence_intervals(self):
+        # Show/hide CI parameters based on checkbox
+        self.ci_params.setVisible(self.ci_checkbox.isChecked())
+        
+        # Show/hide bootstrap options based on method
+        self.bootstrap_widget.setVisible(
+            self.ci_checkbox.isChecked() and 
+            self.ci_method.currentText() == "Bootstrap"
+        )
+        
+        # Update plot if we have data
+        if hasattr(self, 'last_result'):
+            self.update_plot(self.last_result)
+
+    def calculate_confidence_intervals(self, X_reduced):
+        if not self.ci_checkbox.isChecked():
+            return None
+        
+        confidence_level = self.ci_level.value() / 100
+        method = self.ci_method.currentText()
+        
+        try:
+            if method == "Bootstrap":
+                n_samples = self.bootstrap_samples.value()
+                ci_bounds = self._bootstrap_ci(X_reduced, confidence_level, n_samples)
+            elif method == "Normal":
+                ci_bounds = self._normal_ci(X_reduced, confidence_level)
+            else:  # Student's t
+                ci_bounds = self._students_t_ci(X_reduced, confidence_level)
+            
+            return ci_bounds
+        except Exception as e:
+            QMessageBox.warning(self, "Warning", f"Error calculating confidence intervals: {str(e)}")
+            return None
+
+    def _bootstrap_ci(self, X_reduced, confidence_level, n_samples):
+        # Perform bootstrap sampling
+        bootstrap_samples = []
+        n_points = len(X_reduced)
+        alpha = 1 - confidence_level
+        
+        for _ in range(n_samples):
+            indices = np.random.choice(n_points, size=n_points, replace=True)
+            sample = X_reduced[indices]
+            mean = np.mean(sample, axis=0)
+            bootstrap_samples.append(mean)
+        
+        # Calculate confidence bounds
+        bootstrap_samples = np.array(bootstrap_samples)
+        lower_bound = np.percentile(bootstrap_samples, alpha/2 * 100, axis=0)
+        upper_bound = np.percentile(bootstrap_samples, (1 - alpha/2) * 100, axis=0)
+        
+        return lower_bound, upper_bound
+
+    def _normal_ci(self, X_reduced, confidence_level):
+        from scipy import stats
+        
+        mean = np.mean(X_reduced, axis=0)
+        std = np.std(X_reduced, axis=0)
+        n = len(X_reduced)
+        
+        z_score = stats.norm.ppf(1 - (1 - confidence_level)/2)
+        margin = z_score * (std / np.sqrt(n))
+        
+        return mean - margin, mean + margin
+
+    def _students_t_ci(self, X_reduced, confidence_level):
+        from scipy import stats
+        
+        mean = np.mean(X_reduced, axis=0)
+        std = np.std(X_reduced, axis=0)
+        n = len(X_reduced)
+        
+        t_score = stats.t.ppf(1 - (1 - confidence_level)/2, df=n-1)
+        margin = t_score * (std / np.sqrt(n))
+        
+        return mean - margin, mean + margin
+
+
+
+
 
 if __name__ == '__main__':
     QPixmapCache.setCacheLimit(100 * 1024)

@@ -178,6 +178,7 @@ class DataProcessor(QThread):
 
             # Dimensionality reduction with progress tracking
             self.progress.emit(70, f"Performing {self.algorithm}...")
+            
             if self.algorithm == 'PCA':
                 pca = PCA(n_components=self.algorithm_params.get('n_components', 2))
                 
@@ -211,14 +212,67 @@ class DataProcessor(QThread):
                 self.finished.emit((X_reduced, variance_info, self.algorithm))
 
             elif self.algorithm == 't-SNE':
-                # Similar chunked processing for t-SNE
-                # ... (implement similar progress tracking for t-SNE)
-                pass
+                # For t-SNE, we'll use a smaller subset for large datasets
+                if total_rows > 10000:
+                    self.progress.emit(75, "Sampling data for t-SNE (large dataset)...")
+                    indices = np.random.choice(total_rows, size=10000, replace=False)
+                    X_subset = X_scaled[indices]
+                else:
+                    X_subset = X_scaled
+                
+                self.progress.emit(80, "Computing t-SNE...")
+                tsne = TSNE(
+                    n_components=2,
+                    perplexity=self.algorithm_params.get('perplexity', 30),
+                    learning_rate=self.algorithm_params.get('learning_rate', 200),
+                    n_iter=self.algorithm_params.get('n_iter', 1000),
+                    random_state=42
+                )
+                
+                X_reduced = tsne.fit_transform(X_subset)
+                
+                # If we used a subset, we need to transform the rest
+                if total_rows > 10000:
+                    self.progress.emit(90, "Transforming remaining samples...")
+                    # Use a simple nearest neighbor approach for the rest
+                    from sklearn.neighbors import NearestNeighbors
+                    nbrs = NearestNeighbors(n_neighbors=1).fit(X_reduced)
+                    _, indices = nbrs.kneighbors(X_scaled)
+                    X_reduced = X_reduced[indices.flatten()]
+                
+                self.progress.emit(100, "Analysis complete!")
+                self.finished.emit((X_reduced, None, self.algorithm))
                 
             elif self.algorithm == 'UMAP':
-                # Similar chunked processing for UMAP
-                # ... (implement similar progress tracking for UMAP)
-                pass
+                # For UMAP, we'll also use a subset for large datasets
+                if total_rows > 10000:
+                    self.progress.emit(75, "Sampling data for UMAP (large dataset)...")
+                    indices = np.random.choice(total_rows, size=10000, replace=False)
+                    X_subset = X_scaled[indices]
+                else:
+                    X_subset = X_scaled
+                
+                self.progress.emit(80, "Computing UMAP...")
+                umap = UMAP(
+                    n_components=self.algorithm_params.get('n_components', 2),
+                    n_neighbors=self.algorithm_params.get('n_neighbors', 15),
+                    min_dist=self.algorithm_params.get('min_dist', 0.1),
+                    random_state=42
+                )
+                
+                X_reduced = umap.fit_transform(X_subset)
+                
+                # If we used a subset, we need to transform the rest
+                if total_rows > 10000:
+                    self.progress.emit(90, "Transforming remaining samples...")
+                    # Use a simple nearest neighbor approach for the rest
+                    from sklearn.neighbors import NearestNeighbors
+                    nbrs = NearestNeighbors(n_neighbors=1).fit(X_reduced)
+                    _, indices = nbrs.kneighbors(X_scaled)
+                    X_reduced = X_reduced[indices.flatten()]
+                
+                self.progress.emit(100, "Analysis complete!")
+                self.finished.emit((X_reduced, None, self.algorithm))
 
         except Exception as e:
             self.error.emit(str(e))
@@ -1026,7 +1080,9 @@ class MainWindow(QMainWindow):
         algorithm_layout.addWidget(algorithm_title)
         
         self.algorithm_combo = QComboBox()
+        self.algorithm_combo.addItem("Select Algorithm")  # Add a default "Select Algorithm" option
         self.algorithm_combo.addItems(["PCA", "PLS-DA", "t-SNE", "UMAP"])
+        self.algorithm_combo.setCurrentText("Select Algorithm")  # Set it as the default selection
         self.algorithm_combo.setFont(self.label_font)
         algorithm_layout.addWidget(self.algorithm_combo)
         layout.addWidget(algorithm_frame)
@@ -2003,6 +2059,13 @@ class MainWindow(QMainWindow):
         Initiates data processing and updates the content widget to display the visualization page.
         """
         try:
+            selected_algorithm = self.algorithm_combo.currentText()
+            
+            # Validate algorithm selection
+            if selected_algorithm == "Select Algorithm":
+                QMessageBox.warning(self, "Warning", "Please select an algorithm before proceeding.")
+                return
+                
             selected_covariates = [checkbox.text() for checkbox in self.page3.findChildren(QCheckBox) 
                                  if checkbox.isChecked() and checkbox != self.feature_checkbox]
             
@@ -2011,8 +2074,6 @@ class MainWindow(QMainWindow):
                 pasted_features_text = self.feature_text_box.toPlainText().strip()
                 if pasted_features_text:
                     pasted_features = [feature.strip() for feature in pasted_features_text.split(',') if feature.strip()]
-            
-            selected_algorithm = self.algorithm_combo.currentText()
             
             # Create progress dialog with more detailed information
             self.progress_dialog = QProgressDialog("Initializing...", "Cancel", 0, 100, self)
@@ -2100,6 +2161,14 @@ class MainWindow(QMainWindow):
             
         Shows/hides and configures parameter controls specific to the selected algorithm.
         """
+        # Hide parameters if "Select Algorithm" is chosen
+        if algorithm == "Select Algorithm":
+            self.algorithm_params_frame.hide()
+            return
+            
+        # Show parameters frame
+        self.algorithm_params_frame.show()
+        
         # Clear existing parameters
         for i in reversed(range(self.algorithm_params_layout.count())):
             widget = self.algorithm_params_layout.itemAt(i).widget()

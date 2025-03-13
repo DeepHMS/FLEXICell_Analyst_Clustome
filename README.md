@@ -39,6 +39,10 @@ Using Pip
 
 pip install -r requirements.txt
 
+or
+
+pip install PyQt5 plotly umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
+
 ```
 
 ## Usage

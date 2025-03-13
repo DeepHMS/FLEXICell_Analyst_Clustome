@@ -1552,7 +1552,21 @@ class MainWindow(QMainWindow):
         coloring_mode = self.coloring_group.checkedId()
         
         # Calculate confidence intervals if enabled
-        ci_bounds = self.calculate_confidence_intervals(X_reduced) if hasattr(self, 'ci_checkbox') else None
+        ci_bounds = None
+        if hasattr(self, 'ci_checkbox') and self.ci_checkbox.isChecked():
+            ci_bounds = self.calculate_confidence_intervals(X_reduced)
+            if ci_bounds is not None:
+                lower_bound, upper_bound = ci_bounds
+                # Add confidence interval traces
+                fig.add_trace(go.Scatter(
+                    x=[lower_bound[0], upper_bound[0], upper_bound[0], lower_bound[0], lower_bound[0]],
+                    y=[lower_bound[1], lower_bound[1], upper_bound[1], upper_bound[1], lower_bound[1]],
+                    fill='toself',
+                    fillcolor='rgba(0,100,80,0.2)',
+                    line=dict(color='rgba(0,100,80,0)'),
+                    name=f'{self.ci_level.value()}% CI',
+                    showlegend=True
+                ))
 
         # Now add the data points based on coloring mode
         if coloring_mode == 0:  # No color
@@ -1676,88 +1690,6 @@ class MainWindow(QMainWindow):
 
                 except Exception as e:
                     QMessageBox.warning(self, "Warning", f"Error coloring by covariate: {str(e)}")
-
-        # Comment out shape boundaries code
-        """
-        # Add shape boundaries if selected and clusters exist
-        if self.shape_combo.currentText() != "None" and coloring_mode == 1:
-            shape_type = self.shape_combo.currentText()
-            
-            # Get unique clusters and their colors
-            unique_clusters = np.unique(clusters)
-            
-            for i, cluster_id in enumerate(unique_clusters):
-                # Get points for this cluster
-                mask = clusters == cluster_id
-                cluster_points = X_reduced[mask]
-                current_color = colors[i % len(colors)]
-                
-                if shape_type == "Convex Hull":
-                    # Compute convex hull
-                    if len(cluster_points) >= 3:  # Need at least 3 points for convex hull
-                        try:
-                            hull = ConvexHull(cluster_points)
-                            hull_points = cluster_points[hull.vertices]
-                            # Close the polygon by adding the first point again
-                            hull_points = np.vstack([hull_points, hull_points[0]])
-                            
-                            # Add the hull boundary
-                            fig.add_trace(go.Scatter(
-                                x=hull_points[:, 0],
-                                y=hull_points[:, 1],
-                                mode='lines',
-                                line=dict(
-                                    color=current_color,
-                                    width=2,
-                                    dash='dash'
-                                ),
-                                showlegend=False,
-                                hoverinfo='skip'
-                            ))
-                        except Exception as e:
-                            print(f"Error creating convex hull for cluster {cluster_id}: {str(e)}")
-                
-                elif shape_type == "Ellipse":
-                    if len(cluster_points) >= 2:  # Need at least 2 points for ellipse
-                        try:
-                            # Calculate mean and covariance
-                            mean = np.mean(cluster_points, axis=0)
-                            cov = np.cov(cluster_points.T)
-                            
-                            # Get eigenvalues and eigenvectors
-                            eigenvals, eigenvecs = np.linalg.eig(cov)
-                            
-                            # Create points for ellipse
-                            theta = np.linspace(0, 2*np.pi, 100)
-                            ellipse_radius = 2  # Adjust this value to change ellipse size
-                            
-                            # Create the ellipse points
-                            ellipse = np.array([
-                                [np.sqrt(abs(eigenvals[0])) * np.cos(theta) * ellipse_radius],
-                                [np.sqrt(abs(eigenvals[1])) * np.sin(theta) * ellipse_radius]
-                            ])
-                            
-                            # Rotate and translate the ellipse
-                            rotation_matrix = eigenvecs.real  # Use real part of eigenvectors
-                            ellipse = rotation_matrix @ ellipse
-                            ellipse = ellipse.T + mean
-                            
-                            # Add the ellipse boundary
-                            fig.add_trace(go.Scatter(
-                                x=ellipse[:, 0],
-                                y=ellipse[:, 1],
-                                mode='lines',
-                                line=dict(
-                                    color=current_color,
-                                    width=2,
-                                    dash='dash'
-                                ),
-                                showlegend=False,
-                                hoverinfo='skip'
-                            ))
-                        except Exception as e:
-                            print(f"Error creating ellipse for cluster {cluster_id}: {str(e)}")
-        """
 
         # Update layout with customized labels and fonts, now including variance information
         plot_title = self.plot_title.text() or f'{algorithm} Results'

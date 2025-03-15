@@ -1,8 +1,9 @@
+!pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
+
 from cx_Freeze import setup, Executable
 import sys
 import os
 from PyQt5.QtCore import QLibraryInfo
-!pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
 
 # Define the base for the executable
 base = None

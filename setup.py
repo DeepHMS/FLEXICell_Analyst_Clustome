@@ -1,4 +1,12 @@
+# Download Python 3.8 installer
+!wget https://www.python.org/ftp/python/3.8.10/python-3.8.10-amd64.exe -P /tmp/
+# Install Python 3.8 with unattended installation and add to path
+!/tmp/python-3.8.10-amd64.exe /quiet InstallAllUsers=1 Include_test=0 Include_doc=0 Include_launcher=1 AddToPath=1
+# Clean up installer file
+!rm /tmp/python-3.8.10-amd64.exe
+!echo "Python 3.8 installed successfully."
 !pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
+
 
 from cx_Freeze import setup, Executable
 import sys

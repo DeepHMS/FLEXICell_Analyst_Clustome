@@ -83,6 +83,11 @@ class DataProcessor(QThread):
             Exception: For any other processing errors
         """
         try:
+            # Suppress warnings
+            import warnings
+            warnings.filterwarnings('ignore', category=FutureWarning)
+            warnings.filterwarnings('ignore', category=UserWarning)
+            
             total_rows = 0  # Will be set after loading data
             processed_rows = 0
             
@@ -243,34 +248,66 @@ class DataProcessor(QThread):
                 self.progress.emit(100, "Analysis complete!")
                 self.finished.emit((X_reduced, None, self.algorithm))
                 
+
+
             elif self.algorithm == 'UMAP':
-                # For UMAP, we'll also use a subset for large datasets
+                # sample for large datasets
                 if total_rows > 10000:
                     self.progress.emit(75, "Sampling data for UMAP (large dataset)...")
                     indices = np.random.choice(total_rows, size=10000, replace=False)
                     X_subset = X_scaled[indices]
                 else:
                     X_subset = X_scaled
-                
+            
                 self.progress.emit(80, "Computing UMAP...")
-                umap = UMAP(
-                    n_components=self.algorithm_params.get('n_components', 2),
-                    n_neighbors=self.algorithm_params.get('n_neighbors', 15),
-                    min_dist=self.algorithm_params.get('min_dist', 0.1),
-                    random_state=42
-                )
+            
+                # Defensive defaults + type‐casting
+                n_components = self.algorithm_params.get('n_components', 2) or 2
+                n_neighbors  = self.algorithm_params.get('n_neighbors', 15)  or 15
+                min_dist     = self.algorithm_params.get('min_dist',    0.1) or 0.1
+            
+                try:
+                    n_components = int(n_components)
+                    n_neighbors  = int(n_neighbors)
+                    min_dist     = float(min_dist)
+                except ValueError:
+                    raise ValueError("UMAP parameters must be numeric")
+                print("UMAP params:", self.algorithm_params)
+
+                try:
+                    umap = UMAP(
+                        n_components=n_components,
+                        n_neighbors=n_neighbors,
+                        min_dist=min_dist,
+                        # random_state=42,
+                        n_jobs=-1
+                    )
+                    X_reduced = umap.fit_transform(X_subset)
+                except Exception:
+                    import traceback; traceback.print_exc()
+                    raise
+
+
+                # umap = UMAP(
+                #     n_components=n_components,
+                #     n_neighbors=n_neighbors,
+                #     min_dist=min_dist,
+                #     random_state=42,
+                #     n_jobs=None
+                # )
+
+
                 
                 X_reduced = umap.fit_transform(X_subset)
-                
-                # If we used a subset, we need to transform the rest
+            
+                # if we sampled, transform the rest
                 if total_rows > 10000:
                     self.progress.emit(90, "Transforming remaining samples...")
-                    # Use a simple nearest neighbor approach for the rest
                     from sklearn.neighbors import NearestNeighbors
                     nbrs = NearestNeighbors(n_neighbors=1).fit(X_reduced)
-                    _, indices = nbrs.kneighbors(X_scaled)
-                    X_reduced = X_reduced[indices.flatten()]
-                
+                    _, idx = nbrs.kneighbors(X_scaled)
+                    X_reduced = X_reduced[idx.flatten()]
+            
                 self.progress.emit(100, "Analysis complete!")
                 self.finished.emit((X_reduced, None, self.algorithm))
 
@@ -395,11 +432,15 @@ class MainWindow(QMainWindow):
         - Content widget for different pages
         - Initial page setup
         """
-        self.setGeometry(100, 100, 1200, 800)
-        # self.centralWidget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # Set minimum window size
+        self.setMinimumSize(1200, 800)
         
-        self.showMaximized()
-
+        # Allow window to be resized
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        
+        # Set window flags to allow proper resizing
+        self.setWindowFlags(Qt.Window | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint)
+        
         self.title_font = QFont()
         self.title_font.setPointSize(self.FONT_SIZES['title'])
         self.title_font.setBold(True)
@@ -630,8 +671,8 @@ class MainWindow(QMainWindow):
                 background-color: #f0f7ff;
                 border: 3px solid #4a90e2;
                 border-radius: 15px;
-                padding: 20px;
-                margin: 20px;
+                padding: 10px;
+                margin: 10px;
             }
             QLabel {
                 color: #2c3e50;
@@ -906,16 +947,16 @@ class MainWindow(QMainWindow):
         self.add_option("Learning rate:", self.learning_rate)
 
     def add_umap_options(self):
-        self.n_neighbors = QSpinBox()
-        self.n_neighbors.setRange(2, 100)
-        self.n_neighbors.setValue(15)
-        self.add_option("Number of neighbors:", self.n_neighbors)
+        self.umap_number_of_neighbors = QSpinBox()
+        self.umap_number_of_neighbors.setRange(2, 100)
+        self.umap_number_of_neighbors.setValue(15)
+        self.add_option("Number of neighbors:", self.umap_number_of_neighbors)
 
-        self.min_dist = QDoubleSpinBox()
-        self.min_dist.setRange(0.0, 1.0)
-        self.min_dist.setSingleStep(0.01)
-        self.min_dist.setValue(0.1)
-        self.add_option("Minimum distance:", self.min_dist)
+        self.umap_minimum_distance = QDoubleSpinBox()
+        self.umap_minimum_distance.setRange(0.0, 1.0)
+        self.umap_minimum_distance.setSingleStep(0.01)
+        self.umap_minimum_distance.setValue(0.1)
+        self.add_option("Minimum distance:", self.umap_minimum_distance)
 
     def add_option(self, label_text, widget):
         option_layout = QHBoxLayout()
@@ -1144,7 +1185,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.create_footer())
         
         self.content_widget.addWidget(scroll_area) 
-        
+        # at end of setup_page3(), right after connecting the signal:
+        self.algorithm_combo.currentTextChanged.connect(self.update_algorithm_parameters)
+        self.update_algorithm_parameters(self.algorithm_combo.currentText())
+
+
+
+
     def toggle_feature_selection(self, state):
             self.feature_selection_enabled = state == Qt.Checked
             self.feature_text_box.setEnabled(self.feature_selection_enabled)
@@ -1200,11 +1247,17 @@ class MainWindow(QMainWindow):
         plot_frame = QFrame()
         plot_frame.setStyleSheet("""
             QFrame {
-                background-color: #f7f7f7;
-                border: 2px solid #e0e0e0;
-                border-radius: 10px;
+                background-color: rgba(255,255,255,0.97);
+                border: 1px solid #b3d4fc;
+                border-radius: 12px;
+                padding:10px;
                 margin: 10px;
-                padding: 15px;
+            }
+            QLabel {
+                color: #1a1a1a;
+                font-weight: bold;
+                font-size: 16px;
+                background-color: transparent;
             }
         """)
         plot_frame_layout = QVBoxLayout(plot_frame)
@@ -1262,18 +1315,22 @@ class MainWindow(QMainWindow):
         self.content_widget.addWidget(page4)
 
     def create_plot_customization_tab(self, tab_widget):
-        customization_tab = QWidget()
-        layout = QVBoxLayout(customization_tab)
-        layout.setContentsMargins(15, 15, 15, 15)
-        
-        # Move plot customization controls here
-        self.setup_plot_customization_controls(layout)
-        
-        # Add axis controls
-        self.setup_axis_controls(layout)
-        
-        layout.addStretch()
-        tab_widget.addTab(customization_tab, "Settings")
+        # build the raw content widget
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(10,10,10,10)
+        content_layout.setSpacing(10)
+        self.setup_plot_customization_controls(content_layout)
+        self.setup_axis_controls(content_layout)
+        content_layout.addStretch()
+
+        # now wrap in a scroll area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+
+        tab_widget.addTab(scroll, "Settings")
+
 
     def create_coloring_tab(self, tab_widget):
         coloring_tab = QWidget()
@@ -1636,7 +1693,8 @@ class MainWindow(QMainWindow):
                     opacity=0.7
                 ),
                 text=[f"Point {i}" for i in range(len(X_reduced))],
-                hoverinfo='text'
+                hoverinfo='text',
+                showlegend=False  # Add this line to hide the trace0 legend entry
             ))
         
         elif coloring_mode == 1:  # K-means
@@ -1788,15 +1846,15 @@ class MainWindow(QMainWindow):
             legend=dict(
                 yanchor="top",
                 y=0.99,
-                xanchor="right",
-                x=0.99,
+                xanchor="left",
+                x=0.01,  # Changed from right to left
                 bgcolor="rgba(255, 255, 255, 0.8)",
                 bordercolor="rgba(0,0,0,0.2)",
                 borderwidth=1,
-                font=dict(size=18, color='black'),  # Increased from 10 to 18
+                font=dict(size=18, color='black'),
                 itemsizing='constant'
             ),
-            font=dict(size=18, color='black')  # Added default font size of 18
+            font=dict(size=18, color='black')
         )
 
         # Update axis properties with black font color and larger font size
@@ -1926,20 +1984,20 @@ class MainWindow(QMainWindow):
     def update_preview(self, data, preview_widget):
         """
         Update the preview table with data.
-        
         Args:
             data (DataFrame or str): Data to display or path to data file
             preview_widget (QWidget): Widget to display the preview table
-            
         Creates and configures a table widget to display the data preview.
         """
         if isinstance(data, str):
             if data.endswith('.csv'):
-                df = pd.read_csv(data)
+                df = pd.read_csv(data, header=0)  # Always read headers, do not use index_col
             elif data.endswith('.xlsx'):
                 df = pd.read_excel(data)
         else:
             df = data
+
+        # Do NOT drop the first column for preview! Always show all columns and headers.
 
         # Clear existing widgets
         for i in reversed(range(preview_widget.layout().count())):
@@ -1952,7 +2010,6 @@ class MainWindow(QMainWindow):
 
         # Set headers and populate data
         table.setHorizontalHeaderLabels(list(df.columns))
-        
         # Style the headers
         header = table.horizontalHeader()
         header.setStyleSheet("""
@@ -1968,33 +2025,26 @@ class MainWindow(QMainWindow):
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.Interactive)  # Allow manual column resizing
         header.setVisible(True)
-        
         # Enable sorting
         table.setSortingEnabled(True)
-        
         # Populate data
         for i in range(len(df.index)):
             for j in range(len(df.columns)):
                 item = QTableWidgetItem(str(df.iloc[i, j]))
                 table.setItem(i, j, item)
-
         # Style the table
         self.setup_table_style(table)
-
         # Configure table behavior
         table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         table.verticalHeader().setVisible(True)  # Show row numbers
         table.setShowGrid(True)
         table.setAlternatingRowColors(True)
-
         # Set dimensions
         table.setMinimumHeight(400)  # Increased height to show more rows
         table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        
         # Resize columns to fit content initially
         table.resizeColumnsToContents()
-        
         # Add table to preview widget
         preview_widget.layout().addWidget(table)
 
@@ -2052,50 +2102,259 @@ class MainWindow(QMainWindow):
             
             self.content_widget.setCurrentIndex(2)
 
+    def create_loading_page(self, data_shape, metadata_shape, algorithm, algorithm_params):
+        """Create a loading page with progress information and details."""
+        loading_page = QWidget()
+        layout = QVBoxLayout(loading_page)
+        layout.setSpacing(20)
+
+        # Main info area as a single card
+        info_card = QFrame()
+        info_card.setStyleSheet("""
+            QFrame {
+                background-color: #f8f9fa;
+                border: 2px solid #b3d4fc;
+                border-radius: 14px;
+                padding: 24px;
+            }
+        """)
+        info_layout = QHBoxLayout(info_card)
+        info_layout.setSpacing(40)
+        info_layout.setContentsMargins(20, 20, 20, 20)
+
+        # Left info (Data)
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+        left_layout.setSpacing(12)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+
+        data_info = QLabel("Data Information")
+        data_info.setStyleSheet("font-weight: bold; font-size: 20px; color: #111; background: transparent; border: none;")
+        data_info.setAlignment(Qt.AlignLeft)
+        left_layout.addWidget(data_info)
+
+        data_shape_label = QLabel(f"Data Shape: {data_shape[0]} samples × {data_shape[1]} features")
+        data_shape_label.setStyleSheet("font-size: 16px; color: #222; background: transparent; border: none;")
+        data_shape_label.setAlignment(Qt.AlignLeft)
+        left_layout.addWidget(data_shape_label)
+
+        metadata_shape_label = QLabel(f"Metadata Shape: {metadata_shape[0]} samples × {metadata_shape[1]} features")
+        metadata_shape_label.setStyleSheet("font-size: 16px; color: #222; background: transparent; border: none;")
+        metadata_shape_label.setAlignment(Qt.AlignLeft)
+        left_layout.addWidget(metadata_shape_label)
+
+        info_layout.addWidget(left_widget)
+
+        # Right info (Algorithm)
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        right_layout.setSpacing(12)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+
+        algo_info = QLabel("Algorithm Information")
+        algo_info.setStyleSheet("font-weight: bold; font-size: 20px; color: #111; background: transparent; border: none;")
+        algo_info.setAlignment(Qt.AlignLeft)
+        right_layout.addWidget(algo_info)
+
+        algo_label = QLabel(f"Algorithm: {algorithm}")
+        algo_label.setStyleSheet("font-size: 16px; color: #222; background: transparent; border: none;")
+        algo_label.setAlignment(Qt.AlignLeft)
+        right_layout.addWidget(algo_label)
+
+        params_text = "Parameters: "
+        if algorithm_params:
+            params_text += ", ".join([f"{param}: {value}" for param, value in algorithm_params.items()])
+        else:
+            params_text += "None"
+        params_label = QLabel(params_text)
+        params_label.setStyleSheet("font-size: 16px; color: #222; background: transparent; border: none;")
+        params_label.setAlignment(Qt.AlignLeft)
+        right_layout.addWidget(params_label)
+
+        estimated_time = self.estimate_processing_time(data_shape, algorithm, algorithm_params)
+        time_label = QLabel(f"Estimated Time: {estimated_time}")
+        time_label.setStyleSheet("font-size: 16px; color: #222; background: transparent; border: none;")
+        time_label.setAlignment(Qt.AlignLeft)
+        right_layout.addWidget(time_label)
+
+        info_layout.addWidget(right_widget)
+        main_layout = QVBoxLayout()
+        main_layout.setSpacing(10)
+        main_layout.addWidget(info_card)
+
+        # Loading title
+        loading_label = QLabel("Loading...")
+        loading_label.setStyleSheet("font-size: 28px; font-weight: bold; color: #2c3e50; background: transparent; border: none;")
+        loading_label.setAlignment(Qt.AlignCenter)
+        main_layout.addWidget(loading_label)
+
+        # Loading GIF
+        gif_path = os.path.join(os.path.dirname(__file__), "loading.gif")
+        movie = QMovie(gif_path)
+        movie.setScaledSize(QSize(200, 200))
+        gif_label = QLabel()
+        gif_label.setMovie(movie)
+        gif_label.setAlignment(Qt.AlignCenter)
+        gif_label.setStyleSheet("background: transparent; border: none;")
+        movie.start()
+        main_layout.addWidget(gif_label)
+
+        # Progress information
+        self.progress_label = QLabel("Initializing...")
+        self.progress_label.setStyleSheet("font-size: 16px; color: #2c3e50; background: transparent; border: none;")
+        self.progress_label.setAlignment(Qt.AlignCenter)
+        main_layout.addWidget(self.progress_label)
+
+        # Progress bar
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setStyleSheet("""
+            QProgressBar {
+                border: 1px solid #e0e0e0;
+                border-radius: 5px;
+                text-align: center;
+                background-color: white;
+                height: 20px;
+            }
+            QProgressBar::chunk {
+                background-color: #4CAF50;
+                border-radius: 4px;
+            }
+        """)
+        self.progress_bar.setRange(0, 100)
+        main_layout.addWidget(self.progress_bar)
+
+        layout.addLayout(main_layout)
+        layout.setAlignment(Qt.AlignTop)
+        return loading_page
+
+    def estimate_processing_time(self, data_shape, algorithm, algorithm_params):
+        """
+        Estimate processing time based on data size and algorithm complexity.
+        """
+        try:
+            if not data_shape or not isinstance(data_shape, tuple) or len(data_shape) != 2:
+                return "Unknown"
+            n_samples, n_features = data_shape
+            algorithm_params = algorithm_params or {}
+
+            # Defensive: ensure all params are numbers
+            def safe_num(val, default):
+                try:
+                    if val is None:
+                        return default
+                    return float(val)
+                except Exception:
+                    return default
+
+            n_iter = safe_num(algorithm_params.get('n_iter'), 1000)
+            n_neighbors = safe_num(algorithm_params.get('n_neighbors'), 15)
+            min_dist = safe_num(algorithm_params.get('min_dist'), 0.1)
+            perplexity = safe_num(algorithm_params.get('perplexity'), 30)
+
+            base_times = {
+                'PCA': 0.0001 * n_samples * n_features,
+                't-SNE': 0.001 * n_samples * n_features * n_iter,
+                'UMAP': 0.0005 * n_samples * n_features * n_neighbors,
+                'PLS-DA': 0.0002 * n_samples * n_features
+            }
+
+            if algorithm == 't-SNE':
+                base_times[algorithm] *= (perplexity / 30)
+            elif algorithm == 'UMAP':
+                base_times[algorithm] *= (0.1 / max(min_dist, 0.01))
+
+            estimated_seconds = base_times.get(algorithm, 0)
+            if estimated_seconds is None:
+                return "Unknown"
+            if estimated_seconds < 60:
+                return f"{estimated_seconds:.1f} seconds"
+            elif estimated_seconds < 3600:
+                minutes = estimated_seconds / 60
+                return f"{minutes:.1f} minutes"
+            else:
+                hours = estimated_seconds / 3600
+                return f"{hours:.1f} hours"
+        except Exception as e:
+            print(f"Error estimating processing time: {str(e)}")
+            return "Unknown"
+
     def go_to_page4(self):
         """
         Navigate to the fourth page of the application.
-        
-        Initiates data processing and updates the content widget to display the visualization page.
         """
         try:
-            selected_algorithm = self.algorithm_combo.currentText()
-            
-            # Validate algorithm selection
-            if selected_algorithm == "Select Algorithm":
+            algorithm = self.algorithm_combo.currentText()
+            if algorithm == "Select Algorithm":
                 QMessageBox.warning(self, "Warning", "Please select an algorithm before proceeding.")
                 return
-                
-            selected_covariates = [checkbox.text() for checkbox in self.page3.findChildren(QCheckBox) 
-                                 if checkbox.isChecked() and checkbox != self.feature_checkbox]
-            
-            pasted_features = None
+
+            # Gather covariates
+            covs = [
+                cb.text() for cb in self.page3.findChildren(QCheckBox)
+                if cb.isChecked() and cb is not self.feature_checkbox
+            ]
+
+            # Gather any pasted features
+            pasted = None
             if self.feature_selection_enabled:
-                pasted_features_text = self.feature_text_box.toPlainText().strip()
-                if pasted_features_text:
-                    pasted_features = [feature.strip() for feature in pasted_features_text.split(',') if feature.strip()]
-            
-            # Create progress dialog with more detailed information
-            self.progress_dialog = QProgressDialog("Initializing...", "Cancel", 0, 100, self)
-            self.progress_dialog.setWindowTitle("Processing")
-            self.progress_dialog.setWindowModality(Qt.WindowModal)
-            self.progress_dialog.setAutoClose(True)
-            self.progress_dialog.setAutoReset(True)
-            self.progress_dialog.setMinimumDuration(0)
-            self.progress_dialog.setValue(0)
-            self.progress_dialog.show()
-            
-            self.data_processor = DataProcessor(self.data_file, self.metadata_file, 
-                                              selected_covariates, pasted_features, selected_algorithm)
+                txt = self.feature_text_box.toPlainText().strip()
+                if txt:
+                    pasted = [f.strip() for f in txt.split(',') if f.strip()]
+
+            # Build algorithm_params defensively
+            params = {}
+            if algorithm == "PCA":
+                params['n_components'] = self.pca_components.value()
+
+            elif algorithm == "t-SNE":
+                params['perplexity']    = self.tsne_perplexity.value()
+                params['learning_rate'] = self.tsne_learning_rate.value()
+                params['n_iter']        = self.tsne_number_of_iterations.value()
+
+            elif algorithm == "UMAP":
+                # These spin‐boxes must exist—otherwise user must re-select UMAP
+                try:
+                    nc = self.umap_number_of_components.value()
+                    nn = self.umap_number_of_neighbors.value()
+                    md = self.umap_minimum_distance.value()
+                except AttributeError:
+                    QMessageBox.warning(self, "Error",
+                        "UMAP controls not initialized. Please pick UMAP from the dropdown again.")
+                    return
+
+                # Sanity‐check
+                if not all(isinstance(x, (int, float)) for x in (nc, nn, md)):
+                    QMessageBox.warning(self, "Error",
+                        "UMAP parameters missing or invalid. Please enter n_components, n_neighbors, and min_dist.")
+                    return
+
+                params['n_components'] = nc
+                params['n_neighbors']  = nn
+                params['min_dist']     = md
+
+            elif algorithm == "PLS-DA":
+                params['n_components'] = self.plsda_components.value()
+
+            # Read shapes for the loading page
+            data   = pd.read_csv(self.data_file)
+            meta   = pd.read_csv(self.metadata_file)
+            loading = self.create_loading_page(data.shape, meta.shape, algorithm, params)
+            self.content_widget.addWidget(loading)
+            self.content_widget.setCurrentWidget(loading)
+
+            # Start background processing
+            self.data_processor = DataProcessor(
+                self.data_file, self.metadata_file,
+                covs, pasted, algorithm, params
+            )
             self.data_processor.finished.connect(self.update_plot)
-            self.data_processor.finished.connect(self.progress_dialog.close)
+            self.data_processor.finished.connect(lambda: self.content_widget.removeWidget(loading))
             self.data_processor.error.connect(self.handle_processing_error)
             self.data_processor.progress.connect(self.update_progress)
             self.data_processor.start()
-            
-            self.content_widget.setCurrentIndex(3)
+
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to start processing: {str(e)}")
+            QMessageBox.critical(self, "Error", f"Failed to start processing: {e}")
 
     def handle_processing_error(self, error_message):
         """
@@ -2106,8 +2365,13 @@ class MainWindow(QMainWindow):
             
         Shows an error dialog with the error message and closes the progress dialog.
         """
-        if hasattr(self, 'progress_dialog'):
-            self.progress_dialog.close()
+        # Remove loading page if it exists
+        for i in range(self.content_widget.count()):
+            widget = self.content_widget.widget(i)
+            if isinstance(widget, QWidget) and widget.objectName() == "loading_page":
+                self.content_widget.removeWidget(widget)
+                break
+        
         QMessageBox.critical(self, "Error", f"Processing failed: {error_message}")
 
     def update_progress(self, value, message):
@@ -2231,9 +2495,9 @@ class MainWindow(QMainWindow):
                 
         elif algorithm == "UMAP":
             params = [
+                ("Number of components:", QSpinBox, 2),
                 ("Number of neighbors:", QSpinBox, 15),
-                ("Minimum distance:", QDoubleSpinBox, 0.1),
-                ("Number of components:", QSpinBox, 2)
+                ("Minimum distance:", QDoubleSpinBox, 0.1)
             ]
             
             for param_name, widget_type, default in params:
@@ -2255,8 +2519,9 @@ class MainWindow(QMainWindow):
                 spin_box.setFont(QFont(self.label_font.family(), 10))
                 param_layout.addWidget(spin_box)
                 
-                # Store the spin box for later access
-                setattr(self, f"umap_{param_name.lower().replace(':', '')}", spin_box)
+                # Store the spin box for later access with underscores
+                attr_name = f"umap_{param_name.lower().replace(':', '').replace(' ', '_')}"
+                setattr(self, attr_name, spin_box)
                 
                 self.algorithm_params_layout.addWidget(param_widget)
                 
@@ -2478,32 +2743,39 @@ class MainWindow(QMainWindow):
                 background-color: #f0f7ff;
                 border: 2px solid #b3d4fc;
                 border-radius: 10px;
-                padding: 15px;
-                margin: 10px;
+                padding: 20px;
+                margin: 20px;
             }
             QLabel {
                 color: #2c3e50;
                 font-weight: bold;
+                font-size: 14px;
+                padding: 5px;
+                background-color: transparent;
             }
             QLineEdit {
                 background-color: white;
                 border: 1px solid #cccccc;
                 border-radius: 5px;
-                padding: 5px;
+                padding: 8px;
+                min-width: 200px;
             }
             QSpinBox {
                 background-color: white;
                 border: 1px solid #cccccc;
                 border-radius: 5px;
-                padding: 5px;
+                padding: 8px;
+                min-width: 100px;
             }
         """)
         
         customization_layout = QVBoxLayout(customization_frame)
+        customization_layout.setSpacing(15)
+        customization_layout.setContentsMargins(15, 15, 15, 15)
         
         # Title for the section
         title_label = QLabel("Plot Customization")
-        title_label.setFont(QFont(self.label_font.family(), 12, QFont.Bold))
+        title_label.setFont(QFont(self.label_font.family(), 16, QFont.Bold))
         title_label.setAlignment(Qt.AlignCenter)
         customization_layout.addWidget(title_label)
 
@@ -2511,6 +2783,7 @@ class MainWindow(QMainWindow):
         title_widget = QWidget()
         title_layout = QHBoxLayout(title_widget)
         title_layout.setContentsMargins(0, 0, 0, 0)
+        title_layout.setSpacing(15)
         
         title_label = QLabel("Plot Title:")
         self.plot_title = QLineEdit()
@@ -2522,7 +2795,7 @@ class MainWindow(QMainWindow):
         title_size_label = QLabel("Title Size:")
         self.title_size = QSpinBox()
         self.title_size.setRange(8, 40)
-        self.title_size.setValue(24)  # Increased from 16 to 24
+        self.title_size.setValue(24)
         title_layout.addWidget(title_size_label)
         title_layout.addWidget(self.title_size)
         
@@ -2532,6 +2805,7 @@ class MainWindow(QMainWindow):
         x_label_widget = QWidget()
         x_label_layout = QHBoxLayout(x_label_widget)
         x_label_layout.setContentsMargins(0, 0, 0, 0)
+        x_label_layout.setSpacing(15)
         
         x_label = QLabel("X-axis Label:")
         self.x_axis_label = QLineEdit()
@@ -2543,7 +2817,7 @@ class MainWindow(QMainWindow):
         x_size_label = QLabel("Size:")
         self.x_label_size = QSpinBox()
         self.x_label_size.setRange(8, 40)
-        self.x_label_size.setValue(18)  # Increased from 12 to 18
+        self.x_label_size.setValue(18)
         x_label_layout.addWidget(x_size_label)
         x_label_layout.addWidget(self.x_label_size)
         
@@ -2553,6 +2827,7 @@ class MainWindow(QMainWindow):
         y_label_widget = QWidget()
         y_label_layout = QHBoxLayout(y_label_widget)
         y_label_layout.setContentsMargins(0, 0, 0, 0)
+        y_label_layout.setSpacing(15)
         
         y_label = QLabel("Y-axis Label:")
         self.y_axis_label = QLineEdit()
@@ -2564,7 +2839,7 @@ class MainWindow(QMainWindow):
         y_size_label = QLabel("Size:")
         self.y_label_size = QSpinBox()
         self.y_label_size.setRange(8, 40)
-        self.y_label_size.setValue(18)  # Increased from 12 to 18
+        self.y_label_size.setValue(18)
         y_label_layout.addWidget(y_size_label)
         y_label_layout.addWidget(self.y_label_size)
         

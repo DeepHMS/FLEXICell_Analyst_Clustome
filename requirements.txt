@@ -9,3 +9,5 @@ scikit-learn
 anndata
 numba
 PyQtWebEngine
+idna
+cx_Freeze

@@ -33,7 +33,7 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
   cd ClustomeV1.0
   ```
 
-3. Install the neccesary dependencies needed to run the ClustOme tool by either using conda or pip. Refer to step 2 of Installation if there are any issues with the following commands:
+4. Install the neccesary dependencies needed to run the ClustOme tool by either using conda or pip. Refer to step 2 of Installation if there are any issues with the following commands:
   - Installation using conda
   ```bash
   conda create -n clustome_env python=3.8
@@ -54,15 +54,15 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
   pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
   
   ```
-4. In the same directory, build the executable file that will be used to access the application (with the file extension .exe) by running the following command with setup.py (NOTE: It may take several minutes to build): 
+5. In the same directory, build the executable file that will be used to access the application (with the file extension .exe) by running the following command with setup.py (NOTE: It may take several minutes to build): 
    ```bash
    
    python setup.py build
 
    ```
-5. After running the command in step 4 of the Installation, a build directory / folder should appear. For this step, place the Images folder into an image folder in the build directory.
+6. After running the command in step 4 of the Installation, a build directory / folder should appear. For this step, place the Images folder into an image folder in the build directory.
   
-7. Run the executable in the build directory
+7. Run the executable (.exe) in the build directory
 
 ## Workflow
 

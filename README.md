@@ -68,18 +68,7 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 
 ## Usage
 
-1. Build Executable (.exe)
-(Takes several minutes)
-```bash
 
-python setup.py build
-
-```
-2. Place the Images in the image folder in the Build Directory
-
-
-
-3. Find the executable in the build folder.
 
 ## Example Usage
 

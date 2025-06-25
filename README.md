@@ -1,17 +1,25 @@
 # Clustome
 
 
-ClustOme is a powerful visualization tool with various customizable user-friendly capabilities (e.g. user-defined clustering algorithms & respective parameters, custom visualization settings, feature selection) designed for researchers and data scientists to analyze high-dimensional biological data efficiently with ease, providing insight into complex underlying patterns through multiple analyses. With its GUI powered by the PyQt library and its clustering algorithms powered by python libraries (such as sklearn). 
+ClustOme is a powerful visualization tool with various customizable user-friendly capabilities (e.g. user-defined clustering algorithms & respective parameters, custom visualization settings, feature selection, various imput file formats) designed for researchers and data scientists to analyze high-dimensional biological data efficiently with ease, providing insight into complex underlying patterns through multiple analyses. With its GUI powered by the PyQt library and its clustering algorithms powered by python libraries (such as sklearn). 
 
 # Features
-- Interactive data visualization
-- Multiple clustering algorithms (PCA, t-SNE, UMAP, PLS-DA)
-- Covariate adjustment
-- Feature selection
-- Customizable plot options
-- Support for various file formats (CSV, XLSX, AnnData)
 
-
+**Data Analysis and Processing Customization**
+- Support for various file formats (CSV, XLSX, AnnData), creating a versatile platform
+- Multiple clustering algorithms (PCA, t-SNE, UMAP, PLS-DA) that reduce the dimensionality of the data while preserving data patterns
+- Multiple customizable algorithm paramaters in order to find the optimal data visualization
+- Data Preview Functionality to determine the validity of the data contents
+- Consideration of metadata when analyzing dataset
+- Covariate adjustment in order to determine data group-specific trends
+- Custom feature selection to determine categories and criteria of comparison between data points (e.g. Selecting the genes to compare between cells)
+  
+**Interactive Data Visualization**
+- Zooming functionalities to focus on specific regions of data for visualiation
+- Clustering & Coloring of data points in order to visualize group-specific trends and to categorize data
+- Custom plot modifications (e.g. axis labeling & sizing)
+- Exportation and file saving functionalities (PNG, JPG, HTML)
+  
 ## Installation
 
 1. Ensure you have Python installed on your system. If not, download and install it from python.org.

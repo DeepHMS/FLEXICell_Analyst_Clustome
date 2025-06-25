@@ -1,7 +1,7 @@
 # Clustome
 
 
-Clustome is a powerful clustering visualization tool designed for researchers and data scientists to analyze high-dimensional biological data.
+ClustOme is a powerful visualization tool with various customizable user-friendly capabilities (e.g. user-defined clustering algorithms & respective parameters, custom visualization settings, feature selection) designed for researchers and data scientists to analyze high-dimensional biological data efficiently with ease, providing insight into complex underlying patterns through multiple analyses. With its GUI powered by the PyQt library and its clustering algorithms powered by python libraries (such as sklearn). 
 
 # Features
 - Interactive data visualization

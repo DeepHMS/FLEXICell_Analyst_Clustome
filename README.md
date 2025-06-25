@@ -67,6 +67,13 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 ## Workflow
 
 ## Usage
+1. Open the executable file (refer to step 7 of Installation)
+2. As an alternative to this section of the GitHub, press the tutorial button on the upper right hand side of the welcome page of the tool.
+3. On the next page, choose the appropriate file format (CSV, XLSX, AnnData) and upload the dataset and respective metadata file.
+4. To ensure the validity of the data uploaded, drag your mouse from the upper left hand corner of the preview windows and ensure that the highlighed data matches the content of your files
+5. On the next page, select the desired covariates on the upper left hand side of the screen, from the metadata file, that you want to analyze
+6. On the upper right hand side of the screen, if desired, enable the feature selection by clicking on the check-box, and list the features you want to analyze among the data in the text box (seperated by FILL IN HERE AFTER FINDING OUT)
+7. Choose the appropriate clustering algorithm (INSERT INFORMATION IN TOOL ABOUT WHEN TO APPLY WHICH), and fill in the algorithm parameters by either typing into the boxes under that section or by using the up and down arrows on the right side of the boxes.
 
 
 

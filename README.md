@@ -24,34 +24,45 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 
 1. Ensure you have Python installed on your system. If not, download and install it from python.org.
 
-2. Clone the Repository
-```bash
-git clone https://github.com/vivekdhara/ClustomeV1.0
-cd clustome
-```
+2. Ensure that you either have conda or pip installed on your system by using the `pip` or `conda` commands in the command line. For instructions on installing pip, refer to https://pip.pypa.io/en/stable/installation/, and for instructions on installing conda, refer to https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html. NOTE: You may have to use python3 and/or pip3 for the following commands below.
 
-3. Using Conda
-```bash
-conda create -n clustome_env python=3.8
+3. Clone this Repository in an appropriate directory either by using git, GitHub CLI or by using the clone functionality on the GitHub website.
+  - Example of cloning repository using git
+  ```bash
+  git clone https://github.com/vivekdhara/ClustomeV1.0
+  cd ClustomeV1.0
+  ```
 
-conda activate clustome_env
+3. Install the neccesary dependencies needed to run the ClustOme tool by either using conda or pip. Refer to step 2 of Installation if there are any issues with the following commands:
+  - Installation using conda
+  ```bash
+  conda create -n clustome_env python=3.8
+  
+  conda activate clustome_env
+  
+  conda install --file requirements.txt
 
-conda install --file requirements.txt
+  ```
+  OR
+  - Installation using pip
+  ```bash
+  
+  pip install -r requirements.txt
+  
+  or
+  
+  pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
+  
+  ```
+4. In the same directory, build the executable file that will be used to access the application (with the file extension .exe) by running the following command with setup.py (NOTE: It may take several minutes to build): 
+   ```bash
+   
+   python setup.py build
 
-```
-OR
- 
-
-Using Pip
-```bash
-
-pip install -r requirements.txt
-
-or
-
-pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn anndata numba PyQtWebEngine
-
-```
+   ```
+5. After running the command in step 4 of the Installation, a build directory / folder should appear. For this step, place the Images folder into an image folder in the build directory.
+  
+7. Find the executable in the build directory and run it by clicking on it, as a normal application.
 
 ## Workflow
 

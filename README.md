@@ -74,6 +74,10 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 5. On the next page, select the desired covariates on the upper left hand side of the screen, from the metadata file, that you want to analyze
 6. On the upper right hand side of the screen, if desired, enable the feature selection by clicking on the check-box, and list the features you want to analyze among the data in the text box (seperated by FILL IN HERE AFTER FINDING OUT)
 7. Choose the appropriate clustering algorithm (INSERT INFORMATION IN TOOL ABOUT WHEN TO APPLY WHICH), and fill in the algorithm parameters by either typing into the boxes under that section or by using the up and down arrows on the right side of the boxes.
+8. By right clicking on the resulting graph, you can reload the plot. Furthermore, you can customize the plot axes by clicking on the settings tab on the right side of the page and filling in the appropriate information into the respective boxes. Note: You can also increase or decrease the number of ticks on each axis by using the sliders on the same settings tab.
+9. Under the coloring tab on the right side of the page, you can choose custom color palettes by pressing the drop down, and you can define custom coloring schemes by pressing the appropriate check box.
+10. Under the advanced tab on the right side of the page, you can choose to show confidence intervals by pressing on the check box, and you can customize the specific settings below.
+11. Under the export tab on the right side of the page, you can choose the appropriate export file format, and you can download the file by pressing the download button.
 
 
 

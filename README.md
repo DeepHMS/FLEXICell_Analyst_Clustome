@@ -62,7 +62,7 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
    ```
 5. After running the command in step 4 of the Installation, a build directory / folder should appear. For this step, place the Images folder into an image folder in the build directory.
   
-7. Find the executable in the build directory and run it by clicking on it, as a normal application.
+7. Run the executable in the build directory
 
 ## Workflow
 

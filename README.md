@@ -53,6 +53,8 @@ pip install PyQt5 plotly pandas numpy umap-learn scipy matplotlib scikit-learn a
 
 ```
 
+## Workflow
+
 ## Usage
 
 1. Build Executable (.exe)
@@ -67,6 +69,9 @@ python setup.py build
 
 
 3. Find the executable in the build folder.
+
+## Example Usage
+
 
 ## Support
 If you encounter any issues or have questions, please open an issue on this GitHub repository.

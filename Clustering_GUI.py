@@ -362,7 +362,7 @@ class MainWindow(QMainWindow):
             'secondary': '#4CAF50',    # Green
             'accent': '#e74c3c',       # Red
             'background': '#f0f7ff',   # Light blue
-            'text': '#2c3e50',         # Dark gray
+            'text': '#000000',         # Dark gray
             'border': '#b3d4fc'        # Light blue border
         }
         

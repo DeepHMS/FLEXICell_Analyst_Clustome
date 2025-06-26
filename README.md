@@ -82,9 +82,5 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 11. Under the export tab on the right side of the page, you can choose the appropriate export file format, and you can download the file by pressing the download button.
 
 
-
-## Example Usage
-
-
 ## Support
 If you encounter any issues or have questions, please open an issue on this GitHub repository.

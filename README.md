@@ -66,7 +66,7 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 
 ## Workflow
 
-![alt text](https://github.com/vivekdhara/ClustomeV1.0/blob/dea6b715fed2738be3928ae69a42a490c8be87df/ClustOme%20Workflow.png)
+![alt text](https://github.com/vivekdhara/ClustomeV1.0/blob/4a29ce4c0d49419a16b98115c47ddc6385121759/ClustOme%20Workflow.png)
 
 ## Usage
 1. Open the executable file (refer to step 7 of Installation)

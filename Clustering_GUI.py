@@ -362,7 +362,7 @@ class MainWindow(QMainWindow):
             'secondary': '#4CAF50',    # Green
             'accent': '#e74c3c',       # Red
             'background': '#f0f7ff',   # Light blue
-            'text': '#2c3e50',         # Dark gray
+            'text': '#000000',         # Dark gray
             'border': '#b3d4fc'        # Light blue border
         }
         
@@ -500,7 +500,8 @@ class MainWindow(QMainWindow):
 
         # Left side - GIF
         gif_label = QLabel()
-        gif_path = r"\\andrew.ad.cmu.edu\users\users17\vdhara\Downloads\gif.gif"
+        
+        gif_path = os.path.join(os.path.dirname(__file__), "ClustOmeGIF.gif")
         movie = QMovie(gif_path)
         if movie.isValid():
             # Get original size of the GIF
@@ -508,7 +509,7 @@ class MainWindow(QMainWindow):
             original_size = movie.currentImage().size()
             # Calculate new width while maintaining aspect ratio and fitting height
             new_height = 200  # Increased from 130 to 140 to use more header space
-            new_width = int(original_size.width() * (new_height / original_size.height())) + 400  # Increased from 200 to 400 for much wider GIF
+            new_width = int(original_size.width() * (new_height / original_size.height()))  # Increased from 200 to 400 for much wider GIF
             
             movie.setScaledSize(QSize(new_width, new_height))
             gif_label.setMovie(movie)
@@ -520,7 +521,7 @@ class MainWindow(QMainWindow):
                 "Warning",
                 f"Could not load GIF file at {gif_path}"
             )
-        header_layout.addWidget(gif_label, 1)
+        header_layout.addWidget(gif_label, 1, alignment=Qt.AlignLeft)
 
         # Right side - buttons
         right_container = QHBoxLayout()
@@ -1024,7 +1025,7 @@ class MainWindow(QMainWindow):
                 font-weight: bold;
             }
             QCheckBox {
-                color: #2c3e50;
+                color: #000000;
                 padding: 5px;
             }
         """)
@@ -1064,6 +1065,7 @@ class MainWindow(QMainWindow):
             }
             QTextEdit {
                 background-color: white;
+                color: #2c3e50;
                 border: 1px solid #cccccc;
                 border-radius: 5px;
                 padding: 5px;
@@ -1107,7 +1109,8 @@ class MainWindow(QMainWindow):
             }
             QComboBox, QSpinBox, QDoubleSpinBox {
                 background-color: white;
-                border: 1px solid #cccccc;
+                color: #2c3e50;
+                border: 3px solid #ffffff;
                 border-radius: 5px;
                 padding: 5px;
                 min-height: 30px;
@@ -1139,11 +1142,12 @@ class MainWindow(QMainWindow):
                 margin: 10px;
             }
             QLabel {
-                color: #2c3e50;
+                color: #000000;
             }
             QSpinBox, QDoubleSpinBox {
                 background-color: white;
-                border: 1px solid #cccccc;
+                color: #2c3e50;
+                border: 1px solid #ffffff;
                 border-radius: 5px;
                 padding: 5px;
                 min-width: 100px;
@@ -2066,13 +2070,14 @@ class MainWindow(QMainWindow):
             }}
             QHeaderView::section {{
                 background-color: {self.COLORS['primary']};
-                color: white;
+                color: black;
                 padding: 8px;
                 border: 1px solid {self.COLORS['border']};
                 font-size: {self.FONT_SIZES['text']}px;
                 font-weight: bold;
             }}
             QTableWidget::item {{
+                color: #000000;
                 padding: 6px;
                 border-bottom: 1px solid #eeeeee;
             }}
@@ -3095,5 +3100,6 @@ if __name__ == '__main__':
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
     window = MainWindow()
+    window.setStyleSheet("background-color: #D3D3D3")
     window.show()
     sys.exit(app.exec_())  

@@ -13,10 +13,11 @@ from matplotlib.patches import Ellipse
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
-from sklearn.cluster import KMeans
+from sklearn.cluster import KMeans, DBSCAN
 from sklearn.manifold import TSNE
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.cross_decomposition import PLSRegression
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QGridLayout, QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QLabel, QFileDialog, QCheckBox, QStackedWidget,
                              QScrollArea, QTableWidget, QTableWidgetItem, QFrame, QTextEdit,
                              QComboBox, QSizePolicy, QProgressBar, QHeaderView, QMessageBox,
@@ -100,20 +101,34 @@ class DataProcessor(QThread):
                 metadata = adata.obs
             else:
                 data = pd.read_csv(self.data_file)
-                if data.shape[1] > 1:
-                    data = data.iloc[:, 1:]
+
+                #CHANGE: Reset index so first column is read (Deal with case where user provides row names)
+                # data.reset_index()
+                # if data.shape[1] > 1:
+                #     data = data.iloc[:, 1:]
                 metadata = pd.read_csv(self.metadata_file)
             
             total_rows = len(data)
             self.progress.emit(5, f"Data loaded: {total_rows} samples")
 
             # Feature selection
+
+            #CHANGE: Store list of features being used for dataprocessing
+
+            #Default
+            self.features_used = [f for f in data.columns]
+            print("FEATURES: ", self.features_used)
+
             self.progress.emit(10, "Processing features...")
             if self.pasted_features:
                 valid_features = [f for f in self.pasted_features if f in data.columns]
                 if not valid_features:
                     raise ValueError(f"No specified features exist in the dataset")
                 data = data[valid_features]
+
+                #CHANGE: In case of selecting custom features
+
+                self.features_used = valid_features
                 self.progress.emit(15, f"Selected {len(valid_features)} features")
 
             X = data.values
@@ -181,6 +196,10 @@ class DataProcessor(QThread):
 
             X_scaled = np.vstack(scaled_chunks)
 
+            print("X SHAPE ", X.shape)
+            print("X_SCALED SHAPE: ", X_scaled.shape)
+            print("X_SCALED: ", X_scaled)
+
             # Dimensionality reduction with progress tracking
             self.progress.emit(70, f"Performing {self.algorithm}...")
             
@@ -207,14 +226,16 @@ class DataProcessor(QThread):
                     progress = 85 + int((chunk_end / total_rows) * 15)
                     self.progress.emit(progress, f"Transforming data: {chunk_end}/{total_rows} samples")
 
+                #CHANGE: Added weights for the linear combination that defines a principal component
                 variance_info = {
                     'individual': pca.explained_variance_ratio_,
                     'cumulative': np.cumsum(pca.explained_variance_ratio_),
-                    'eigenvalues': pca.explained_variance_
+                    'eigenvalues': pca.explained_variance_,
+                    'eigenvectors': pca.components_
                 }
                 
                 self.progress.emit(100, "Analysis complete!")
-                self.finished.emit((X_reduced, variance_info, self.algorithm))
+                self.finished.emit((X_reduced, X_scaled, variance_info, self.algorithm, self.features_used))
 
             elif self.algorithm == 't-SNE':
                 # For t-SNE, we'll use a smaller subset for large datasets
@@ -246,7 +267,7 @@ class DataProcessor(QThread):
                     X_reduced = X_reduced[indices.flatten()]
                 
                 self.progress.emit(100, "Analysis complete!")
-                self.finished.emit((X_reduced, None, self.algorithm))
+                self.finished.emit((X_reduced, X_scaled, None, self.algorithm, self.features_used))
                 
 
 
@@ -283,6 +304,7 @@ class DataProcessor(QThread):
                         n_jobs=-1
                     )
                     X_reduced = umap.fit_transform(X_subset)
+                    print("hi")
                 except Exception:
                     import traceback; traceback.print_exc()
                     raise
@@ -309,7 +331,7 @@ class DataProcessor(QThread):
                     X_reduced = X_reduced[idx.flatten()]
             
                 self.progress.emit(100, "Analysis complete!")
-                self.finished.emit((X_reduced, None, self.algorithm))
+                self.finished.emit((X_reduced, X_scaled, None, self.algorithm, self.features_used))
 
         except Exception as e:
             self.error.emit(str(e))
@@ -458,6 +480,16 @@ class MainWindow(QMainWindow):
         self.content_widget = QStackedWidget()
         self.layout.addWidget(self.content_widget)
 
+
+        #CHANGE: Initializing the list of download drop down widgets for export tab
+        self.download_combo_list = []
+
+        #CHANGE: Initializing the list of plots that are displayed on the left hand side
+        self.plot_list = []
+
+        #CHANGE: Convert from self.web_view1 and self.web_view2 to webview_list[0] and webview_list[1]
+        self.webview_list = []
+
         self.setup_page1()
         QTimer.singleShot(0, self.deferred_init)
 
@@ -495,7 +527,7 @@ class MainWindow(QMainWindow):
             }
         """)
 
-        header_layout = QHBoxLayout(header)
+        header_layout = QGridLayout(header)
         header_layout.setContentsMargins(20, 10, 20, 10)  # Reduced vertical margins
 
         # Left side - GIF
@@ -521,9 +553,11 @@ class MainWindow(QMainWindow):
                 "Warning",
                 f"Could not load GIF file at {gif_path}"
             )
-        header_layout.addWidget(gif_label, 1, alignment=Qt.AlignLeft)
+        header_layout.addWidget(gif_label, 0, 1)
 
         # Right side - buttons
+
+        #right_container_widget = QWidget()
         right_container = QHBoxLayout()
         home_btn = QPushButton("Home")
         home_btn.setFixedSize(120, 45)
@@ -533,11 +567,28 @@ class MainWindow(QMainWindow):
         right_container.addWidget(tutorial_btn)
 
         # Add right container to header layout
-        header_layout.addLayout(right_container)
+        header_layout.addLayout(right_container, 0, 2)
 
         # Connect button clicks to their respective functions
         tutorial_btn.clicked.connect(self.open_tutorial)
         home_btn.clicked.connect(self.go_to_home)
+
+        image_label = QLabel()
+        pixmap_of_logo = QPixmap('head.jpg')
+
+        scaled_max_size = QSize(130, image_label.height())
+
+        pixmap_of_logo_scaled = pixmap_of_logo.scaled(scaled_max_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+        #scaled_pixmap_of_logo = pixmap_of_logo.scaled(image_label.width(), image_label.height(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # image_label.setScaledContents(True)
+        image_label.setPixmap(pixmap_of_logo_scaled)
+
+        header_layout.addWidget(image_label, 0, 0)
+        
+        header_layout.setColumnStretch(0, 1)
+        header_layout.setColumnStretch(1, 2)
+        header_layout.setColumnStretch(2, 2)
 
         self.layout.addWidget(header)
 
@@ -1238,6 +1289,35 @@ class MainWindow(QMainWindow):
         """)
         layout.addWidget(back_button, alignment=Qt.AlignLeft)
 
+        #Create tab widget on left side to choose between dataset, loading plot, and biplot
+        tab_widget_left = QTabWidget()
+        tab_widget_left.setStyleSheet("""
+            QTabWidget::pane {
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                background-color: #f0f7ff;
+                margin: 10px;
+            }
+            QTabBar::tab {
+                background-color: #e0e0e0;
+                border: 1px solid #b3d4fc;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 8px 12px;
+                min-width: 100px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background-color: #f0f7ff;
+                border-bottom: none;
+            }
+            QTabBar::tab:hover {
+                background-color: #d0d0d0;
+            }
+        """)
+
+
         # Create main horizontal layout to split plot and controls
         main_layout = QHBoxLayout()
         layout.addLayout(main_layout)
@@ -1270,7 +1350,37 @@ class MainWindow(QMainWindow):
         self.web_view = QWebEngineView()
         self.web_view.setMinimumSize(800, 700)
         self.web_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        plot_frame_layout.addWidget(self.web_view)
+
+
+        #CHANGE: ADD WIDGETS FOR VISUALIZING OTHER PLOTS
+        self.web_view2 = QWebEngineView()
+        self.web_view2.setMinimumSize(800, 700)
+        self.web_view2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        self.web_view3 = QWebEngineView()
+        self.web_view3.setMinimumSize(800, 700)
+        self.web_view3.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        #CHANGE: ADD TABS TO SWITCH BETWEEN PLOTS
+        #CHANGE2: Changed name from Data Plot, Loading Plot, Biplot to Plot 1, Plot 2, Plot 3
+        tab_widget_left.addTab(self.web_view, "Plot 1")
+        tab_widget_left.addTab(self.web_view2, "Plot 2")
+        tab_widget_left.addTab(self.web_view3, "Plot 3")
+
+        #tab_widget.addTab(scroll, "Settings")
+
+
+        #CHANGE: Use the signal that identifies when tab is changed to change plot visualization settings
+        tab_widget_left.currentChanged.connect(self.change_plot_customization_tab)
+
+
+        #CHANGE: Make accessable to object so it can be accessed by right hand side customization
+        self.tab_widget_left = tab_widget_left
+
+
+        #plot_frame_layout.addWidget(self.web_view)
+        plot_frame_layout.addWidget(tab_widget_left)
+
         
         plot_container.setWidget(plot_frame)
         main_layout.addWidget(plot_container, stretch=2)
@@ -1307,9 +1417,82 @@ class MainWindow(QMainWindow):
         self.create_plot_customization_tab(tab_widget)
         self.create_coloring_tab(tab_widget)
         self.create_confidence_interval_tab(tab_widget)
-        self.create_export_tab(tab_widget)
+        self.create_export_tab(tab_widget, 0)
 
-        main_layout.addWidget(tab_widget, stretch=1)
+
+        tab_widget2 = QTabWidget()
+        tab_widget2.setStyleSheet("""
+            QTabWidget::pane {
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                background-color: #f0f7ff;
+                margin: 10px;
+            }
+            QTabBar::tab {
+                background-color: #e0e0e0;
+                border: 1px solid #b3d4fc;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 8px 12px;
+                min-width: 100px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background-color: #f0f7ff;
+                border-bottom: none;
+            }
+            QTabBar::tab:hover {
+                background-color: #d0d0d0;
+            }
+        """)
+
+        tab_widget3 = QTabWidget()
+        tab_widget3.setStyleSheet("""
+            QTabWidget::pane {
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                background-color: #f0f7ff;
+                margin: 10px;
+            }
+            QTabBar::tab {
+                background-color: #e0e0e0;
+                border: 1px solid #b3d4fc;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 8px 12px;
+                min-width: 100px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background-color: #f0f7ff;
+                border-bottom: none;
+            }
+            QTabBar::tab:hover {
+                background-color: #d0d0d0;
+            }
+        """)
+        
+
+        self.create_export_tab(tab_widget2, 1)
+        # self.create_loading_plot_customization_tab(tab_widget2)
+        # self.create_loading_export_tab(tab_widget2)
+
+        self.create_export_tab(tab_widget3, 2)
+
+
+
+
+
+        #CHANGE: Create a widget stack that can be switched everytime left plot tab is switched
+
+        self.right_tabwidget_stack = QStackedWidget()
+        self.right_tabwidget_stack.addWidget(tab_widget)
+        self.right_tabwidget_stack.addWidget(tab_widget2)
+        self.right_tabwidget_stack.addWidget(tab_widget3)
+
+        main_layout.addWidget(self.right_tabwidget_stack, stretch=1)
 
         # Add footer
         footer = self.create_footer()
@@ -1317,6 +1500,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(footer)
 
         self.content_widget.addWidget(page4)
+    
+    # def setup_page5(self):
+
+
+
+    
 
     def create_plot_customization_tab(self, tab_widget):
         # build the raw content widget
@@ -1334,6 +1523,26 @@ class MainWindow(QMainWindow):
         scroll.setWidget(content)
 
         tab_widget.addTab(scroll, "Settings")
+
+    def create_loading_plot_customization_tab(self, tab_widget):
+        # build the raw content widget
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(10,10,10,10)
+        content_layout.setSpacing(10)
+        self.setup_loading_plot_customization_controls(content_layout)
+        self.setup_axis_controls(content_layout)
+        content_layout.addStretch()
+
+        # now wrap in a scroll area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+
+        tab_widget.addTab(scroll, "Settings")   
+
+    #def setup_loading_plot_customization_controls(self, content_layout):
+
 
 
     def create_coloring_tab(self, tab_widget):
@@ -1359,16 +1568,27 @@ class MainWindow(QMainWindow):
         layout.addStretch()
         tab_widget.addTab(ci_tab, "Advanced")
 
-    def create_export_tab(self, tab_widget):
+    def create_export_tab(self, tab_widget, plotNumber):
         export_tab = QWidget()
         layout = QVBoxLayout(export_tab)
         layout.setContentsMargins(15, 15, 15, 15)
         
         # Move download controls here
-        self.setup_download_button(layout)
+        self.setup_download_button(layout, plotNumber)
         
         layout.addStretch()
         tab_widget.addTab(export_tab, "Export")
+    
+    def create_loading_export_tab(self, tab_widget):
+        export_tab = QWidget()
+        layout = QVBoxLayout(export_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+
+        self.setup_download_button(layout)
+
+        layout.addStretch()
+        tab_widget.addTab(export_tab, "Export")
+
 
     def setup_palette_selection(self, parent_layout):
         palette_layout = QHBoxLayout()
@@ -1575,25 +1795,37 @@ class MainWindow(QMainWindow):
         
         parent_layout.addWidget(coloring_frame)
 
-    def setup_download_button(self, parent_layout):
+    def setup_download_button(self, parent_layout, plotNumber):
+
+        print("TOP PlotNumber ", plotNumber)
         download_layout = QHBoxLayout()
         
         # Create download label
         download_label = QLabel("Download Format:")
         download_label.setFont(QFont(self.label_font.family(), 10))
         download_layout.addWidget(download_label)
+        
 
+        #CHANGE: Change self.download_combo to an array to account for all plots
         # Create download combo box
-        self.download_combo = QComboBox()
-        self.download_combo.addItems(["HTML", "PNG", "JPG"])
-        self.download_combo.setFont(QFont(self.label_font.family(), 10))
-        self.download_combo.setFixedWidth(100)
-        download_layout.addWidget(self.download_combo)
+
+        
+        download_combo = QComboBox()
+        download_combo.addItems(["HTML", "PNG", "JPG"])
+        download_combo.setFont(QFont(self.label_font.family(), 10))
+        download_combo.setFixedWidth(100)
+        download_layout.addWidget(download_combo)
+
+
+        print("APPENDING: ", download_combo)
+        self.download_combo_list.append(download_combo)
+
+        print("AFTER: ", self.download_combo_list)
 
         # Download button
         download_button = QPushButton("Download")
         download_button.setFont(QFont(self.label_font.family(), 10))
-        download_button.clicked.connect(self.download_selected_format)
+        download_button.clicked.connect(lambda: self.download_selected_format(plotNumber))
         download_button.setFixedSize(100, 30)
         download_button.setStyleSheet("""
             QPushButton {
@@ -1611,8 +1843,92 @@ class MainWindow(QMainWindow):
         
         parent_layout.addLayout(download_layout)
 
-    def download_selected_format(self):
-        selected_format = self.download_combo.currentText()
+    # def setup_download_button_loading_plot(self, parent_layout):
+    #     download_layout = QHBoxLayout()
+        
+    #     # Create download label
+    #     download_label = QLabel("Download Format:")
+    #     download_label.setFont(QFont(self.label_font.family(), 10))
+    #     download_layout.addWidget(download_label)
+
+    #     # Create download combo box
+    #     self.download_combo_loading_plot = QComboBox()
+    #     self.download_combo_loading_plot.addItems(["HTML", "PNG", "JPG"])
+    #     self.download_combo_loading_plot.setFont(QFont(self.label_font.family(), 10))
+    #     self.download_combo_loading_plot.setFixedWidth(100)
+    #     download_layout.addWidget(self.download_combo_loading_plot)
+
+    #     # Download button
+    #     download_button = QPushButton("Download")
+    #     download_button.setFont(QFont(self.label_font.family(), 10))
+    #     download_button.clicked.connect(lambda: self.download_selected_format)
+    #     download_button.setFixedSize(100, 30)
+    #     download_button.setStyleSheet("""
+    #         QPushButton {
+    #             background-color: #4CAF50;
+    #             color: white;
+    #             border-radius: 5px;
+    #             font-weight: bold;
+    #         }
+    #         QPushButton:hover {
+    #             background-color: #45a049;
+    #         }
+    #     """)
+    #     download_layout.addWidget(download_button)
+    #     download_layout.addStretch()
+        
+    #     parent_layout.addLayout(download_layout)
+
+
+    def download_selected_format(self, plot_number):
+        print("PlotNumber: ", plot_number)
+        print(self.download_combo_list)
+        selected_format = self.download_combo_list[plot_number].currentText()
+        options = QFileDialog.Options()
+        extension = f".{selected_format.lower()}"
+        
+        file_name, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Save Graph as {selected_format}",
+            "",
+            f"{selected_format} Files (*{extension});;All Files (*)"
+        )
+        
+        if file_name:
+            if not file_name.lower().endswith(extension):
+                file_name += extension
+            
+            try:
+
+                #CHANGE: Have now made it so that each plot has its html stored in plots_html and the plot html is accessed with plot_number
+                if selected_format == "HTML":
+                    with open(file_name, 'w') as f:
+                        f.write(self.plots_html[plot_number])
+                else:  # PNG or JPG
+                    #screen = QApplication.instance().primaryScreen()
+                    #CHANGE: taking screenshot of only self.web_view has been now changed to taking screenshot of the left hand tab widget (self.tab_widget_left)
+                    
+                    # print("WINDOW ID: ", self.web_view.winId())
+                    # screenshot = screen.grabWindow(self.tab_widget_left.winId())
+                    # screenshot.save(file_name, format=selected_format)
+
+                    print("FILE NAME: ", file_name)
+                    self.plot_list[plot_number].write_image(file_name)
+                
+                QMessageBox.information(
+                    self,
+                    "Download Complete",
+                    f"Graph saved as {file_name}"
+                )
+            except Exception as e:
+                QMessageBox.critical(
+                    self,
+                    "Error",
+                    f"Failed to save file: {str(e)}"
+                )
+
+    def download_selected_format_loading_plot(self):
+        selected_format = self.download_combo_loading_plot.currentText()
         options = QFileDialog.Options()
         extension = f".{selected_format.lower()}"
         
@@ -1633,7 +1949,7 @@ class MainWindow(QMainWindow):
                         f.write(self.plot_html)
                 else:  # PNG or JPG
                     screen = QApplication.primaryScreen()
-                    screenshot = screen.grabWindow(self.web_view.winId())
+                    screenshot = screen.grabWindow(self.web_view2.winId())
                     screenshot.save(file_name, format=selected_format)
                 
                 QMessageBox.information(
@@ -1648,6 +1964,7 @@ class MainWindow(QMainWindow):
                     f"Failed to save file: {str(e)}"
                 )
 
+
     def update_plot(self, result):
         """
         Update the visualization plot with new data.
@@ -1658,9 +1975,19 @@ class MainWindow(QMainWindow):
                 - variance_info: Information about explained variance (for PCA)
                 - algorithm: The algorithm used for reduction
         """
+
+
+
+
+        #Reset plot list objects and plot list htmls (such as when choosing another clustering algorithm)
+        self.plots_html = []
+        self.plot_list = []
+
+
+
         # First, store the result and unpack it
         self.last_result = result
-        X_reduced, variance_info, algorithm = result
+        X_reduced, X_scaled, variance_info, algorithm, features_used = result
         
         # Create the figure
         fig = go.Figure()
@@ -1880,8 +2207,235 @@ class MainWindow(QMainWindow):
             'scrollZoom': True
         }))
 
-        # Save HTML for download
-        self.plot_html = fig.to_html(include_plotlyjs='cdn')
+        # Save HTML for download (CHANGE: Made exported HTML interactive plot)
+
+        #CHANGE: Change self.plot_Html to an array consisting of html for all plots
+        
+        self.plots_html = []
+        plot1_html = fig.to_html(include_plotlyjs='cdn', config = {
+            'displayModeBar': True,
+            'responsive': True,
+            'scrollZoom': True
+
+        })
+
+
+        #CHANGE
+        self.plots_html.append(plot1_html)
+
+
+        #CHANGE: Loading Plot Functionality
+        #'eigenvalues': pca.explained_variance_,
+        #'eigenvectors': pca.components_
+
+        if algorithm == "PCA":
+            loadings = variance_info['eigenvectors'].T * np.sqrt(variance_info['eigenvalues'])
+            
+            #CHANGE: Calculate absolute loading contribution of feature over all components (Sum all elements / columns for each row)
+
+            loadings_rowwise_sum = np.sum(loadings, axis = 1)
+
+            #CHANGE: Create dictionary (pairs of feature and total contribution) LOOK INTO IF IT IS ABSOLUTE VALUE OF TOTAL OR TOTAL OF ABSOLUTE VALUE
+            dictionary = {}
+
+            dictionary_from_feature_to_idx = {}
+
+            for feature_idx in range(len(loadings_rowwise_sum)):
+                dictionary[features_used[feature_idx]] = loadings_rowwise_sum[feature_idx]
+                dictionary_from_feature_to_idx[features_used[feature_idx]] = feature_idx
+
+            print(dictionary)
+
+
+            #CHANGE: Create decreasing sorted dictionary in terms of magnitude (absolute value) of total contribution. Largest contirbution first, smallest contributiosn last
+            sorted_dictionary = dict(sorted(dictionary.items(), key = lambda x: abs(x[1]), reverse=True))
+
+
+            print(sorted_dictionary)
+
+            #CHANGE: Create user input option to define how many of the largest magnitude cumulative loadings to look at (how many important features to look at and visualize)
+            
+
+            print(loadings.shape)
+            print(loadings)
+            print(loadings_rowwise_sum)
+
+            #Color top 10 contributing features
+
+            color_threshold = 10
+
+
+            #Dictionary of feature to color e.g. (Gene1, 'Red')
+            color_dictionary = {}
+
+            counter_of_iterations = 1
+            for key, value in sorted_dictionary.items():
+
+                feature_converted_to_index = dictionary_from_feature_to_idx[key]
+                
+                if counter_of_iterations <= color_threshold:
+                    color_dictionary[feature_converted_to_index] = 'Red'
+
+                else:
+                    color_dictionary[feature_converted_to_index] = 'Blue'
+
+                counter_of_iterations += 1
+
+            #Create a list of colors in order (Gene1 Color, Gene2 Color, Gene3 Color)
+            color_list_for_ordered_features = []
+            
+            for i in range(len(loadings)):
+                color_list_for_ordered_features.append(color_dictionary[i])
+
+            
+
+
+            #CHANGE: Create scatter plot based off of loading data
+            x_data = loadings[:, 0]
+            y_data = loadings[:, 1]
+
+            figure_scatter_loadings = px.scatter(x=x_data, y=y_data, text = features_used, color=color_list_for_ordered_features)
+
+            #figure_scatter_loadings.update_traces()
+            figure_scatter_loadings_html = figure_scatter_loadings.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+            
+
+            print(figure_scatter_loadings_html)
+            self.web_view2.setHtml(figure_scatter_loadings_html)
+            
+            self.plots_html.append(figure_scatter_loadings_html)
+
+
+
+            #CHANGE: Add to plot list that stores list of plot objects
+            
+            
+
+
+            self.plot_list.append(fig)
+            self.plot_list.append(figure_scatter_loadings)
+
+
+            #CHANGE: Incorporated heatmap for top feature importances
+
+            loadings_for_heatmap = []
+            features_for_heatmap = []
+            # print("HEATMAP LOADINGS: ", type(loadings_for_heatmap))
+
+            for i in range(len(loadings)):
+                #If the currrent feature is part of the top most importance features
+                if color_dictionary[i] == 'Red':
+                    loadings_for_heatmap.append(loadings[i])
+                    features_for_heatmap.append(features_used[i])
+
+            print("HEATMAP LOADINGS: ", loadings_for_heatmap)
+            print("HEATMAP LOADINGS TYPE: ", type(loadings_for_heatmap))
+
+            print("HEATMAP FEATURES: ", features_for_heatmap)
+
+            figure_heatmap = go.Figure(data=go.Heatmap(z=loadings_for_heatmap, x = ["PC1", "PC2"], y=features_for_heatmap))
+
+            figure_heatmap.update_layout(title = "Top Feature Importance Heatmap")
+            figure_heatmap_html = figure_heatmap.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+
+            
+
+            self.web_view3.setHtml(figure_heatmap_html)
+
+            #CHANGE: Added figure heatmap to plots_list and plots_html
+            self.plot_list.append(figure_heatmap)
+            self.plots_html.append(figure_heatmap_html)
+
+
+
+
+
+
+        #CHANGE: incorporate random forest for UMAP and t-SNE
+        
+        if algorithm == "UMAP" or algorithm == "t-SNE":
+            #TODO: Change num_cluster_to_use from a predefined value to an optimal value for number of clusters in data
+            num_clusters_to_use = 5
+            # kmeans = KMeans(n_clusters=num_clusters_to_use, random_state=42)
+            # clusters = kmeans.fit_predict(X_reduced)
+
+            DB = DBSCAN(eps = 0.5, min_samples = 4)
+            clusters = DB.fit_predict(X_reduced)
+
+
+            RFC = RandomForestClassifier(random_state = 42)
+            RFC.fit(X_scaled, clusters)
+
+            feature_importance_array = RFC.feature_importances_
+            print("UMAP or t-SNE FEATURE IMPORTANCES: ", sorted(RFC.feature_importances_, reverse=True))
+
+
+            #TOD: Make an option for the user to choose metadata groups for features to create grouped violin plots (e.g. Violin plots for different gene sets)
+            
+            # if isinstance(self.metadata_file, pd.DataFrame):
+            #     metadata_for_violinplot = self.metadata_file
+            # else:
+            #     metadata_for_violinplot = pd.read_csv(self.metadata_file)
+                    
+            # values = metadata_for_violinplot["Gender"].values
+            
+            violin_plot = px.violin(y=feature_importance_array, box = True)
+
+            violin_plot.update_layout(title = "Violin Plot of Feature Importance", yaxis_title = "Feature Importance")
+
+            violin_plot_html = violin_plot.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+
+            self.web_view2.setHtml(violin_plot_html)
+
+            #CHANGE: Add violin_plot_html to self.plots_html and add violin_plot to self.plot_list
+            
+            self.plot_list.append(violin_plot)
+            self.plots_html.append(violin_plot_html)
+
+            print("Feature importance array shape: ", feature_importance_array.shape)
+            print("Feature importance array type: ", type(feature_importance_array))
+
+            #CHANGE: Reshape the feature_importance_array so that we can form a heatmap based off of it
+
+            feature_importance_array_2d = feature_importance_array.reshape(-1, 1)
+
+            #CHANGE: Adding plot 3 (Heatmap) of top important features to UMAP and t-SNE plots page
+            figure_heatmap = go.Figure(data=go.Heatmap(z=feature_importance_array_2d, x = ['Feature Importance'], y = features_used))
+            
+            figure_heatmap_html = figure_heatmap.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+
+            self.web_view3.setHtml(figure_heatmap_html)
+            
+            self.plot_list.append(figure_heatmap)
+            self.plots_html.append(figure_heatmap_html)
+
+
+
+
+
+
+
+        #variance_info['eigenvectors']
 
     def update_plot_colors(self):
         """
@@ -1984,6 +2538,10 @@ class MainWindow(QMainWindow):
         
         # Store metadata for later use
         self.metadata_file = metadata
+
+     #CHANGE: Created link between left side plot tab change to right side plot visualization settings change
+    def change_plot_customization_tab(self, indexChangedTo):
+        self.right_tabwidget_stack.setCurrentIndex(indexChangedTo)
 
     def update_preview(self, data, preview_widget):
         """
@@ -2354,6 +2912,7 @@ class MainWindow(QMainWindow):
             )
             self.data_processor.finished.connect(self.update_plot)
             self.data_processor.finished.connect(lambda: self.content_widget.removeWidget(loading))
+            # self.data_processor.finished.connect(lambda: self.content_widget.setCurrentIndex(0))
             self.data_processor.error.connect(self.handle_processing_error)
             self.data_processor.progress.connect(self.update_progress)
             self.data_processor.start()
@@ -2468,6 +3027,9 @@ class MainWindow(QMainWindow):
             self.algorithm_params_layout.addWidget(param_widget)
             
         elif algorithm == "t-SNE":
+
+            
+
             params = [
                 ("Perplexity:", QDoubleSpinBox, 30.0),
                 ("Learning rate:", QDoubleSpinBox, 200.0),
@@ -2494,7 +3056,10 @@ class MainWindow(QMainWindow):
                 param_layout.addWidget(spin_box)
                 
                 # Store the spin box for later access
-                setattr(self, f"tsne_{param_name.lower().replace(':', '')}", spin_box)
+
+                #CHANGE: Changed setattr() to convert space to underscore as in UMAP, so that t-SNE attributes would be there and t-SNE would work 
+                #print("TSNE TEXT:", f"tsne_{param_name.lower().replace(':', '')}")
+                setattr(self, f"tsne_{param_name.lower().replace(':', '').replace(' ', '_')}", spin_box)
                 
                 self.algorithm_params_layout.addWidget(param_widget)
                 

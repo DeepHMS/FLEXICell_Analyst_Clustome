@@ -82,5 +82,9 @@ ClustOme is a powerful visualization tool with various customizable user-friendl
 11. Under the export tab on the right side of the page, you can choose the appropriate export file format, and you can download the file by pressing the download button.
 
 
+## Full Stack Diagram
+![alt text](https://github.com/DeepHMS/ClustOme/blob/updated/Full%20Stack%20ClustOme%20Diagram%20.jpg)
+
+
 ## Support
 If you encounter any issues or have questions, please open an issue on this GitHub repository.

@@ -934,9 +934,62 @@ class MainWindow(QMainWindow):
         self.metadata_preview.setMinimumHeight(400)
         metadata_layout.addWidget(self.metadata_preview)
 
+
+        #CHANGE: Feature Metadata File Selection (e.g. Gene Sets)
+        
+        # Feature Metadata File Section
+        feature_metadata_frame = QFrame()
+        feature_metadata_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f0f6ff;  /* Light blue background */
+                border: 2px solid #b3b5fc;
+                border-radius: 10px;
+                padding: 15px;
+                margin: 10px;
+            }
+            QLabel {
+                color: #2c3e50;
+                font-weight: bold;
+            }
+            QPushButton {
+                background-color: #3c86e7;
+                color: white;
+                border-radius: 5px;
+                padding: 10px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #2a9cd1;
+            }
+        """)
+        feature_metadata_layout = QVBoxLayout(feature_metadata_frame)
+        
+
+
+        self.feature_metadata_button = QPushButton("Feature Metadata Upload (Optional)")
+        self.feature_metadata_button.setFont(self.button_font)
+        self.feature_metadata_button.clicked.connect(lambda: self.select_file('feature_metadata'))
+        self.feature_metadata_button.setFixedSize(300, 60)
+        feature_metadata_layout.addWidget(self.feature_metadata_button, alignment=Qt.AlignCenter)
+        
+        self.feature_metadata_file_label = QLabel("No file selected")
+        self.feature_metadata_file_label.setFont(self.label_font)
+        self.feature_metadata_file_label.setAlignment(Qt.AlignCenter)
+        feature_metadata_layout.addWidget(self.feature_metadata_file_label)
+
+        self.feature_metadata_preview = QWidget()
+        self.feature_metadata_preview.setLayout(QVBoxLayout())
+        self.feature_metadata_preview.setMinimumHeight(400)
+        feature_metadata_layout.addWidget(self.feature_metadata_preview)
+
+
+
+
+
         # Add the frames to the file selection layout
         file_selection_layout.addWidget(data_frame)
         file_selection_layout.addWidget(metadata_frame)
+        file_selection_layout.addWidget(feature_metadata_frame)
 
         # Add file selection layout to main layout
         main_layout.addLayout(file_selection_layout)
@@ -1476,6 +1529,7 @@ class MainWindow(QMainWindow):
         
 
         self.create_export_tab(tab_widget2, 1)
+        
         # self.create_loading_plot_customization_tab(tab_widget2)
         # self.create_loading_export_tab(tab_widget2)
 

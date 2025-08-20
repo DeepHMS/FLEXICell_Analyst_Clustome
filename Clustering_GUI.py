@@ -333,6 +333,23 @@ class DataProcessor(QThread):
                 self.progress.emit(100, "Analysis complete!")
                 self.finished.emit((X_reduced, X_scaled, None, self.algorithm, self.features_used))
 
+            elif self.algorithm == 'PLS-DA':
+                plsregression = PLSRegression(n_components = self.algorithm_params.get('n_components', 2) or 2)
+                metadata_column = metadata[self.algorithm_params.get('class_label')].values
+                one_hot_encoding_matrix = pd.get_dummies(metadata_column).values
+
+                plsregression.fit(X_scaled, one_hot_encoding_matrix)
+                X_reduced = plsregression.x_scores_
+
+                self.progress.emit(100, "Analysis complete!")
+                self.finished.emit((X_reduced, X_scaled, None, self.algorithm, self.features_used))
+
+
+                
+                
+
+            
+
         except Exception as e:
             self.error.emit(str(e))
 
@@ -1414,11 +1431,18 @@ class MainWindow(QMainWindow):
         self.web_view3.setMinimumSize(800, 700)
         self.web_view3.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
+        #CHANGE: ADD fourth plot for subplot visualization (PC1 v.s. PC2, PC2 v.s. PC3, etc)
+
+        self.web_view4 = QWebEngineView()
+        self.web_view4.setMinimumSize(800, 700)
+        self.web_view4.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
         #CHANGE: ADD TABS TO SWITCH BETWEEN PLOTS
         #CHANGE2: Changed name from Data Plot, Loading Plot, Biplot to Plot 1, Plot 2, Plot 3
         tab_widget_left.addTab(self.web_view, "Plot 1")
         tab_widget_left.addTab(self.web_view2, "Plot 2")
         tab_widget_left.addTab(self.web_view3, "Plot 3")
+        tab_widget_left.addTab(self.web_view4, "Plot 4")
 
         #tab_widget.addTab(scroll, "Settings")
 
@@ -1467,7 +1491,7 @@ class MainWindow(QMainWindow):
         """)
 
         # Create tabs for different control groups
-        self.create_plot_customization_tab(tab_widget)
+        self.create_plot_customization_tab(tab_widget, 1)
         self.create_coloring_tab(tab_widget)
         self.create_confidence_interval_tab(tab_widget)
         self.create_export_tab(tab_widget, 0)
@@ -1527,13 +1551,46 @@ class MainWindow(QMainWindow):
             }
         """)
         
+        tab_widget4 = QTabWidget()
+        tab_widget4.setStyleSheet("""
+            QTabWidget::pane {
+                border: 2px solid #b3d4fc;
+                border-radius: 10px;
+                background-color: #f0f7ff;
+                margin: 10px;
+            }
+            QTabBar::tab {
+                background-color: #e0e0e0;
+                border: 1px solid #b3d4fc;
+                border-bottom: none;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+                padding: 8px 12px;
+                min-width: 100px;
+                font-weight: bold;
+            }
+            QTabBar::tab:selected {
+                background-color: #f0f7ff;
+                border-bottom: none;
+            }
+            QTabBar::tab:hover {
+                background-color: #d0d0d0;
+            }
+        """)
 
         self.create_export_tab(tab_widget2, 1)
+        self.create_plot_customization_tab(tab_widget2, 2)
         
         # self.create_loading_plot_customization_tab(tab_widget2)
         # self.create_loading_export_tab(tab_widget2)
 
         self.create_export_tab(tab_widget3, 2)
+        self.create_plot_customization_tab(tab_widget3, 3)
+
+        self.create_export_tab(tab_widget4, 3)
+        self.create_plot_customization_tab(tab_widget4, 4)
+
+
 
 
 
@@ -1545,6 +1602,7 @@ class MainWindow(QMainWindow):
         self.right_tabwidget_stack.addWidget(tab_widget)
         self.right_tabwidget_stack.addWidget(tab_widget2)
         self.right_tabwidget_stack.addWidget(tab_widget3)
+        self.right_tabwidget_stack.addWidget(tab_widget4)
 
         main_layout.addWidget(self.right_tabwidget_stack, stretch=1)
 
@@ -1561,14 +1619,14 @@ class MainWindow(QMainWindow):
 
     
 
-    def create_plot_customization_tab(self, tab_widget):
+    def create_plot_customization_tab(self, tab_widget, plotNumber):
         # build the raw content widget
         content = QWidget()
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(10,10,10,10)
         content_layout.setSpacing(10)
-        self.setup_plot_customization_controls(content_layout)
-        self.setup_axis_controls(content_layout)
+        self.setup_plot_customization_controls(content_layout, plotNumber)
+        self.setup_axis_controls(content_layout, plotNumber)
         content_layout.addStretch()
 
         # now wrap in a scroll area
@@ -1633,6 +1691,19 @@ class MainWindow(QMainWindow):
         layout.addStretch()
         tab_widget.addTab(export_tab, "Export")
     
+    def create_plot2_coloring_tab(self, tab_widget):
+        coloring_tab = QWidget()
+        layout = QVBoxLayout(coloring_tab)
+        layout.setContentsMargins(15, 15, 15, 15)
+        
+        # Move coloring controls here
+        #self.setup_palette_selection(layout)
+        self.setup_coloring_controls(layout)
+        
+        layout.addStretch()
+        tab_widget.addTab(coloring_tab, "Coloring")
+
+    
     def create_loading_export_tab(self, tab_widget):
         export_tab = QWidget()
         layout = QVBoxLayout(export_tab)
@@ -1667,7 +1738,7 @@ class MainWindow(QMainWindow):
         
         parent_layout.addLayout(palette_layout)
 
-    def setup_axis_controls(self, parent_layout):
+    def setup_axis_controls(self, parent_layout, plotNumber):
         # X-axis ticks control
         xticks_layout = QVBoxLayout()
         xlabel_container = QWidget()
@@ -1679,25 +1750,45 @@ class MainWindow(QMainWindow):
         xticks_label.setFont(QFont(self.label_font.family(), 10))
         xlabel_layout.addWidget(xticks_label)
         
-        self.xticks_value_label = QLabel("5")
-        self.xticks_value_label.setFont(QFont(self.label_font.family(), 10))
-        xlabel_layout.addWidget(self.xticks_value_label)
+
+        setattr(self, f"xticks_value_label_{plotNumber}", QLabel("5"))
+        getattr(self, f"xticks_value_label_{plotNumber}").setFont(QFont(self.label_font.family(), 10))
+        #self.xticks_value_label = QLabel("5")
+        #self.xticks_value_label.setFont(QFont(self.label_font.family(), 10))
+        xlabel_layout.addWidget(getattr(self, f"xticks_value_label_{plotNumber}"))
         xlabel_layout.addStretch()
         
         xticks_layout.addWidget(xlabel_container)
+
+        setattr(self, f"xticks_slider_{plotNumber}", QSlider(Qt.Horizontal))
+
+        xticks_slider_obj = getattr(self, f"xticks_slider_{plotNumber}")
+
+        xticks_slider_obj.setMinimum(2)
+        xticks_slider_obj.setMaximum(20)
+        xticks_slider_obj.setValue(5)
+        xticks_slider_obj.setTickPosition(QSlider.TicksBelow)
+        xticks_slider_obj.setTickInterval(1)
+        xticks_slider_obj.valueChanged.connect(lambda: update_plot_ticks(plotNumber))
+
+        xticks_layout.addWidget(xticks_slider_obj)
+
+
         
-        self.xticks_slider = QSlider(Qt.Horizontal)
-        self.xticks_slider.setMinimum(2)
-        self.xticks_slider.setMaximum(20)
-        self.xticks_slider.setValue(5)
-        self.xticks_slider.setTickPosition(QSlider.TicksBelow)
-        self.xticks_slider.setTickInterval(1)
-        self.xticks_slider.valueChanged.connect(self.update_plot_ticks)
-        xticks_layout.addWidget(self.xticks_slider)
+        # self.xticks_slider = QSlider(Qt.Horizontal)
+        # self.xticks_slider.setMinimum(2)
+        # self.xticks_slider.setMaximum(20)
+        # self.xticks_slider.setValue(5)
+        # self.xticks_slider.setTickPosition(QSlider.TicksBelow)
+        # self.xticks_slider.setTickInterval(1)
+        # self.xticks_slider.valueChanged.connect(self.update_plot_ticks)
+        # xticks_layout.addWidget(self.xticks_slider)
         
         parent_layout.addLayout(xticks_layout)
 
         # Y-axis ticks control
+
+
         yticks_layout = QVBoxLayout()
         ylabel_container = QWidget()
         ylabel_layout = QHBoxLayout(ylabel_container)
@@ -1708,21 +1799,44 @@ class MainWindow(QMainWindow):
         yticks_label.setFont(QFont(self.label_font.family(), 10))
         ylabel_layout.addWidget(yticks_label)
         
-        self.yticks_value_label = QLabel("5")
-        self.yticks_value_label.setFont(QFont(self.label_font.family(), 10))
-        ylabel_layout.addWidget(self.yticks_value_label)
+
+        setattr(self, f"yticks_value_label_{plotNumber}", QLabel("5"))
+
+        getattr(self, f"yticks_value_label_{plotNumber}").setFont(QFont(self.label_font.family(), 10))
+
+        # self.yticks_value_label = QLabel("5")
+        # self.yticks_value_label.setFont(QFont(self.label_font.family(), 10))
+        
+        #ylabel_layout.addWidget(self.yticks_value_label)
+
+        ylabel_layout.addWidget(getattr(self, f"yticks_value_label_{plotNumber}"))
         ylabel_layout.addStretch()
         
         yticks_layout.addWidget(ylabel_container)
+
+
+        setattr(self, f"yticks_slider_{plotNumber}", QSlider(Qt.Horizontal))
+
+        yticks_slider_obj = getattr(self, f"yticks_slider_{plotNumber}")
         
-        self.yticks_slider = QSlider(Qt.Horizontal)
-        self.yticks_slider.setMinimum(2)
-        self.yticks_slider.setMaximum(20)
-        self.yticks_slider.setValue(5)
-        self.yticks_slider.setTickPosition(QSlider.TicksBelow)
-        self.yticks_slider.setTickInterval(1)
-        self.yticks_slider.valueChanged.connect(self.update_plot_ticks)
-        yticks_layout.addWidget(self.yticks_slider)
+        #self.yticks_slider = QSlider(Qt.Horizontal)
+
+        yticks_slider_obj.setMinimum(2)
+        yticks_slider_obj.setMaximum(20)
+        yticks_slider_obj.setValue(5)
+        yticks_slider_obj.setTickPosition(QSlider.TicksBelow)
+        yticks_slider_obj.setTickInterval(1)
+        yticks_slider_obj.valueChanged.connect(lambda: self.update_plot_ticks(plotNumber))
+
+        yticks_layout.addWidget(getattr(self, f"yticks_slider_{plotNumber}"))
+
+        # self.yticks_slider.setMinimum(2)
+        # self.yticks_slider.setMaximum(20)
+        # self.yticks_slider.setValue(5)
+        # self.yticks_slider.setTickPosition(QSlider.TicksBelow)
+        # self.yticks_slider.setTickInterval(1)
+        # self.yticks_slider.valueChanged.connect(self.update_plot_ticks)
+        # yticks_layout.addWidget(self.yticks_slider)
         
         parent_layout.addLayout(yticks_layout)
 
@@ -2019,30 +2133,8 @@ class MainWindow(QMainWindow):
                 )
 
 
-    def update_plot(self, result):
-        """
-        Update the visualization plot with new data.
-        
-        Args:
-            result (tuple): Contains (X_reduced, variance_info, algorithm)
-                - X_reduced: The reduced dimensionality data
-                - variance_info: Information about explained variance (for PCA)
-                - algorithm: The algorithm used for reduction
-        """
-
-
-
-
-        #Reset plot list objects and plot list htmls (such as when choosing another clustering algorithm)
-        self.plots_html = []
-        self.plot_list = []
-
-
-
-        # First, store the result and unpack it
-        self.last_result = result
+    def update_plot1(self, result, resetAllPlots):
         X_reduced, X_scaled, variance_info, algorithm, features_used = result
-        
         # Create the figure
         fig = go.Figure()
 
@@ -2191,17 +2283,17 @@ class MainWindow(QMainWindow):
                     QMessageBox.warning(self, "Warning", f"Error coloring by covariate: {str(e)}")
 
         # Update layout with customized labels and fonts, now including variance information
-        plot_title = self.plot_title.text() or f'{algorithm} Results'
+        plot_title = self.plot_title_1.text() or f'{algorithm} Results'
         
         # Create x and y axis labels with variance information
         if algorithm == "PCA" and variance_info is not None:
             x_variance = variance_info['individual'][0] * 100
             y_variance = variance_info['individual'][1] * 100
-            x_label = self.x_axis_label.text() or f'PC1 ({x_variance:.1f}% )'
-            y_label = self.y_axis_label.text() or f'PC2 ({y_variance:.1f}% )'
+            x_label = self.x_axis_label_1.text() or f'PC1 ({x_variance:.1f}% )'
+            y_label = self.y_axis_label_1.text() or f'PC2 ({y_variance:.1f}% )'
         else:
-            base_x_label = self.x_axis_label.text() or f'First Component ({algorithm})'
-            base_y_label = self.y_axis_label.text() or f'Second Component ({algorithm})'
+            base_x_label = self.x_axis_label_1.text() or f'First Component ({algorithm})'
+            base_y_label = self.y_axis_label_1.text() or f'Second Component ({algorithm})'
             
             if ci_bounds is not None:
                 ci_level = self.ci_level.value()
@@ -2214,15 +2306,15 @@ class MainWindow(QMainWindow):
         fig.update_layout(
             title=dict(
                 text=plot_title,
-                font=dict(size=self.title_size.value(), color='black')
+                font=dict(size=self.title_size_1.value(), color='black')
             ),
             xaxis_title=dict(
                 text=x_label,
-                font=dict(size=self.x_label_size.value(), color='black')
+                font=dict(size=self.x_label_size_1.value(), color='black')
             ),
             yaxis_title=dict(
                 text=y_label,
-                font=dict(size=self.y_label_size.value(), color='black')
+                font=dict(size=self.y_label_size_1.value(), color='black')
             ),
             template='plotly_white',
             width=800,
@@ -2243,12 +2335,12 @@ class MainWindow(QMainWindow):
         )
 
         # Update axis properties with black font color and larger font size
-        fig.update_xaxes(nticks=self.xticks_slider.value(), tickfont=dict(size=18, color='black'))  # Added size=18
-        fig.update_yaxes(nticks=self.yticks_slider.value(), tickfont=dict(size=18, color='black'))  # Added size=18
+        fig.update_xaxes(nticks=self.xticks_slider_1.value(), tickfont=dict(size=18, color='black'))  # Added size=18
+        fig.update_yaxes(nticks=self.yticks_slider_1.value(), tickfont=dict(size=18, color='black'))  # Added size=18
 
         # Get the number of ticks from sliders
-        nticks_x = self.xticks_slider.value()
-        nticks_y = self.yticks_slider.value()
+        nticks_x = self.xticks_slider_1.value()
+        nticks_y = self.yticks_slider_1.value()
 
         # Update axis properties
         fig.update_xaxes(nticks=nticks_x)
@@ -2265,7 +2357,7 @@ class MainWindow(QMainWindow):
 
         #CHANGE: Change self.plot_Html to an array consisting of html for all plots
         
-        self.plots_html = []
+        #self.plots_html = []
         plot1_html = fig.to_html(include_plotlyjs='cdn', config = {
             'displayModeBar': True,
             'responsive': True,
@@ -2275,9 +2367,20 @@ class MainWindow(QMainWindow):
 
 
         #CHANGE
-        self.plots_html.append(plot1_html)
 
 
+        #CHANGE: Incorporate a check to see if we are resetting all plots (as a result of running another clustering algorithm) or if we are just changing this plot (just plot customization / coloring etc)
+        if resetAllPlots == True:
+            self.plots_html.append(plot1_html)
+            self.plot_list.append(fig)
+        else:
+            self.plots_html[0] = plot1_html
+            self.plot_list[0] = fig
+
+    def update_plot2(self, result, resetAllPlots):
+        X_reduced, X_scaled, variance_info, algorithm, features_used = result
+
+        fig = go.Figure()
         #CHANGE: Loading Plot Functionality
         #'eigenvalues': pca.explained_variance_,
         #'eigenvectors': pca.components_
@@ -2310,7 +2413,7 @@ class MainWindow(QMainWindow):
             #CHANGE: Create user input option to define how many of the largest magnitude cumulative loadings to look at (how many important features to look at and visualize)
             
 
-            print(loadings.shape)
+            print("LOADING SHAPE: ", loadings.shape)
             print(loadings)
             print(loadings_rowwise_sum)
 
@@ -2348,10 +2451,102 @@ class MainWindow(QMainWindow):
             x_data = loadings[:, 0]
             y_data = loadings[:, 1]
 
-            figure_scatter_loadings = px.scatter(x=x_data, y=y_data, text = features_used, color=color_list_for_ordered_features)
+            #figure_scatter_loadings = px.scatter(x=x_data, y=y_data, text = features_used, color=color_list_for_ordered_features)
+
+            feature_metadata_pd = pd.read_csv(self.feature_metadata_file, index_col = False)
+
+            feature_metadata_groups = feature_metadata_pd.iloc[:, 0]
+
+            unique_feature_groups = 0
+
+            unique_feature_list = []
+            feature_group_to_color = {}
+
+            for i in range(len(feature_metadata_groups)):
+                feature_metadata_group_i = feature_metadata_groups[i]
+                if feature_metadata_group_i not in unique_feature_list:
+                    unique_feature_groups += 1
+                    unique_feature_list.append(feature_metadata_group_i)
+            
+            
+
+            color_list = px.colors.qualitative.Set1[:unique_feature_groups]
+
+            for i in range(len(unique_feature_list)):
+                feature_group_to_color[unique_feature_list[i]] = color_list[i]
+            
+            colors_by_feature_metadata = []
+
+            for i in range(len(feature_metadata_groups)):
+                feature_metadata_group_i = feature_metadata_groups[i]
+                colors_by_feature_metadata.append(feature_group_to_color[feature_metadata_group_i])
+            
+            
+            
+            fig.add_trace(go.Scatter(
+                x=x_data,
+                y=y_data,
+                mode='markers',
+                marker=dict(
+                    color=colors_by_feature_metadata,
+                    size=8,
+                    opacity=0.7
+                ),
+                text=features_used,
+                hoverinfo='text',
+                showlegend=False  # Add this line to hide the trace0 legend entry
+            ))
+
+
+            plot_title = self.plot_title_2.text() or "Loading Plot Results"
+            x_label = self.x_axis_label_2.text() or "PC1"
+            y_label = self.y_axis_label_2.text() or "PC2"
+            fig.update_layout(
+                title=dict(
+                    text=plot_title,
+                    font=dict(size=self.title_size_2.value(), color='black')
+                ),
+                xaxis_title=dict(
+                    text=x_label,
+                    font=dict(size=self.x_label_size_2.value(), color='black')
+                ),
+                yaxis_title=dict(
+                    text=y_label,
+                    font=dict(size=self.y_label_size_2.value(), color='black')
+                ),
+                template='plotly_white',
+                width=800,
+                height=600,
+                showlegend=True,
+                legend=dict(
+                    yanchor="top",
+                    y=0.99,
+                    xanchor="left",
+                    x=0.01,  # Changed from right to left
+                    bgcolor="rgba(255, 255, 255, 0.8)",
+                    bordercolor="rgba(0,0,0,0.2)",
+                    borderwidth=1,
+                    font=dict(size=18, color='black'),
+                    itemsizing='constant'
+                ),
+                font=dict(size=18, color='black')
+            )
+
+            # Update axis properties with black font color and larger font size
+            fig.update_xaxes(nticks=self.xticks_slider_2.value(), tickfont=dict(size=18, color='black'))  # Added size=18
+            fig.update_yaxes(nticks=self.yticks_slider_2.value(), tickfont=dict(size=18, color='black'))  # Added size=18
+
+            #figure_scatter_loadings.update_layout()
 
             #figure_scatter_loadings.update_traces()
-            figure_scatter_loadings_html = figure_scatter_loadings.to_html(include_plotlyjs='cdn', config = {
+            # figure_scatter_loadings_html = figure_scatter_loadings.to_html(include_plotlyjs='cdn', config = {
+            #     'displayModeBar': True,
+            #     'responsive': True,
+            #     'scrollZoom': True
+
+            # })
+
+            fig_html = fig.to_html(include_plotlyjs='cdn', config = {
                 'displayModeBar': True,
                 'responsive': True,
                 'scrollZoom': True
@@ -2359,10 +2554,25 @@ class MainWindow(QMainWindow):
             })
             
 
-            print(figure_scatter_loadings_html)
-            self.web_view2.setHtml(figure_scatter_loadings_html)
+            #print(figure_scatter_loadings_html)
+            #self.web_view2.setHtml(figure_scatter_loadings_html)
+            self.web_view2.setHtml(fig_html)
+
+
+
+            #CHANGE: Add check to ensure if we are resetting all plots (appending v.s. setting)
+            if resetAllPlots == True:
+                # self.plots_html.append(figure_scatter_loadings_html)
+                # self.plot_list.append(figure_scatter_loadings)
+                self.plots_html.append(fig_html)
+                self.plot_list.append(fig)
+            else:
+                # self.plots_html[1] = figure_scatter_loadings_html
+                # self.plot_list[1] = figure_scatter_loadings
+                self.plots_html[1] = fig_html
+                self.plot_list[1] = fig
             
-            self.plots_html.append(figure_scatter_loadings_html)
+            
 
 
 
@@ -2371,50 +2581,8 @@ class MainWindow(QMainWindow):
             
 
 
-            self.plot_list.append(fig)
-            self.plot_list.append(figure_scatter_loadings)
-
-
-            #CHANGE: Incorporated heatmap for top feature importances
-
-            loadings_for_heatmap = []
-            features_for_heatmap = []
-            # print("HEATMAP LOADINGS: ", type(loadings_for_heatmap))
-
-            for i in range(len(loadings)):
-                #If the currrent feature is part of the top most importance features
-                if color_dictionary[i] == 'Red':
-                    loadings_for_heatmap.append(loadings[i])
-                    features_for_heatmap.append(features_used[i])
-
-            print("HEATMAP LOADINGS: ", loadings_for_heatmap)
-            print("HEATMAP LOADINGS TYPE: ", type(loadings_for_heatmap))
-
-            print("HEATMAP FEATURES: ", features_for_heatmap)
-
-            figure_heatmap = go.Figure(data=go.Heatmap(z=loadings_for_heatmap, x = ["PC1", "PC2"], y=features_for_heatmap))
-
-            figure_heatmap.update_layout(title = "Top Feature Importance Heatmap")
-            figure_heatmap_html = figure_heatmap.to_html(include_plotlyjs='cdn', config = {
-                'displayModeBar': True,
-                'responsive': True,
-                'scrollZoom': True
-
-            })
-
             
-
-            self.web_view3.setHtml(figure_heatmap_html)
-
-            #CHANGE: Added figure heatmap to plots_list and plots_html
-            self.plot_list.append(figure_heatmap)
-            self.plots_html.append(figure_heatmap_html)
-
-
-
-
-
-
+            
         #CHANGE: incorporate random forest for UMAP and t-SNE
         
         if algorithm == "UMAP" or algorithm == "t-SNE":
@@ -2457,10 +2625,119 @@ class MainWindow(QMainWindow):
             self.web_view2.setHtml(violin_plot_html)
 
             #CHANGE: Add violin_plot_html to self.plots_html and add violin_plot to self.plot_list
-            
-            self.plot_list.append(violin_plot)
-            self.plots_html.append(violin_plot_html)
 
+
+            #CHANGE: Add check to make sure if we are resetting all plots or not
+            if resetAllPlots == True:
+                self.plot_list.append(violin_plot)
+                self.plots_html.append(violin_plot_html)
+            else:
+                self.plot_list[1] = violin_plot
+                self.plots_html[1] = violin_plot_html
+
+
+    def update_plot4(self, result, resetAllPlots):
+        X_reduced, X_scaled, variance_info, algorithm, features_used = result
+
+        #CHANGE: Incorporated heatmap for top feature importances
+
+        loadings = variance_info['eigenvectors'].T * np.sqrt(variance_info['eigenvalues'])
+
+        loadings_rowwise_sum = np.sum(loadings, axis = 1)
+
+        #CHANGE: Create dictionary (pairs of feature and total contribution) LOOK INTO IF IT IS ABSOLUTE VALUE OF TOTAL OR TOTAL OF ABSOLUTE VALUE
+        dictionary = {}
+
+        dictionary_from_feature_to_idx = {}
+
+        for feature_idx in range(len(loadings_rowwise_sum)):
+            dictionary[features_used[feature_idx]] = loadings_rowwise_sum[feature_idx]
+            dictionary_from_feature_to_idx[features_used[feature_idx]] = feature_idx
+
+        print(dictionary)
+
+
+        #CHANGE: Create decreasing sorted dictionary in terms of magnitude (absolute value) of total contribution. Largest contirbution first, smallest contributiosn last
+        sorted_dictionary = dict(sorted(dictionary.items(), key = lambda x: abs(x[1]), reverse=True))
+
+        color_threshold = 10
+
+
+        #Dictionary of feature to color e.g. (Gene1, 'Red')
+        color_dictionary = {}
+
+        counter_of_iterations = 1
+        for key, value in sorted_dictionary.items():
+
+            feature_converted_to_index = dictionary_from_feature_to_idx[key]
+            
+            if counter_of_iterations <= color_threshold:
+                color_dictionary[feature_converted_to_index] = 'Red'
+
+            else:
+                color_dictionary[feature_converted_to_index] = 'Blue'
+
+            counter_of_iterations += 1
+
+        if algorithm == "PCA":
+            loadings_for_heatmap = []
+            features_for_heatmap = []
+            list_of_important_features = []
+            # print("HEATMAP LOADINGS: ", type(loadings_for_heatmap))
+
+            for i in range(len(loadings)):
+                #If the currrent feature is part of the top most importance features
+                if color_dictionary[i] == 'Red':
+                    list_of_important_features.append(i)
+                    loadings_for_heatmap.append(loadings[i])
+                    features_for_heatmap.append(features_used[i])
+            
+            heatmap_matrix = []
+            for i in range(len(X_scaled)):
+                vector_to_insert = []
+                for j in range(len(list_of_important_features)):
+                    vector_to_insert.append(X_scaled[i][j])
+                heatmap_matrix.append(vector_to_insert)
+
+                print("VECTOR INSERT LENGTH: ", len(vector_to_insert))
+
+            print("HEATMAP MATRIX: ", len(heatmap_matrix))
+
+            heatmap_matrix_np = np.array(heatmap_matrix)
+            
+
+
+            print("HEATMAP LOADINGS: ", loadings_for_heatmap)
+            print("HEATMAP LOADINGS TYPE: ", type(loadings_for_heatmap))
+
+            print("HEATMAP FEATURES: ", features_for_heatmap)
+
+            #figure_heatmap = go.Figure(data=go.Heatmap(z=loadings_for_heatmap, x = ["PC1", "PC2"], y=features_for_heatmap))
+
+            figure_heatmap = go.Figure(data=go.Heatmap(z=heatmap_matrix_np.T, x = [f"Sample {i}" for i in range(len(X_scaled))], y=features_for_heatmap))
+
+            figure_heatmap.update_layout(title = "Top Feature Importance Heatmap")
+            figure_heatmap_html = figure_heatmap.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+
+            
+
+            self.web_view4.setHtml(figure_heatmap_html)
+
+            #CHANGE: Added figure heatmap to plots_list and plots_html
+
+            if resetAllPlots == True:
+                self.plot_list.append(figure_heatmap)
+                self.plots_html.append(figure_heatmap_html)
+            else:
+                self.plot_list[3] = figure_heatmap
+                self.plots_html[3] = figure_heatmap_html 
+
+        if algorithm == "UMAP" or algorithm == "t-SNE":
             print("Feature importance array shape: ", feature_importance_array.shape)
             print("Feature importance array type: ", type(feature_importance_array))
 
@@ -2478,18 +2755,109 @@ class MainWindow(QMainWindow):
 
             })
 
-            self.web_view3.setHtml(figure_heatmap_html)
+            self.web_view4.setHtml(figure_heatmap_html)
             
-            self.plot_list.append(figure_heatmap)
-            self.plots_html.append(figure_heatmap_html)
+            #CHANGE: Add check to make sure if we are resetting all plots or not
+            if resetAllPlots == True:
+                self.plot_list.append(figure_heatmap)
+                self.plots_html.append(figure_heatmap_html)
+            else:
+                self.plot_list[3] = figure_heatmap
+                self.plots_html[3] = figure_heatmap_html
+
+    def update_plot3(self, result, resetAllPlots):
+        X_reduced, X_scaled, variance_info, algorithm, features_used = result
+        #CHANGE: Create plot 4 which is a subplot grid consisting of scatter plots of pc1 v.s. pc2 and more
+
+        loadings = variance_info['eigenvectors'].T * np.sqrt(variance_info['eigenvalues'])
+
+        if algorithm == "PCA":
+
+            num_components = loadings.shape[1]
+
+            #MAX Components used for display is 5 (5x5 grid)
+            num_plots_to_be_displayed = min(5, num_components)
+
+            #subplot_titles = [f"Plot {i}" for i in range(1, num_plots_to_be_displayed * num_plots_to_be_displayed + 1)]
+            multiplot_figure = make_subplots(rows=num_plots_to_be_displayed, cols=num_plots_to_be_displayed, vertical_spacing=.09, horizontal_spacing=.09)
+
+
+            for i in range(0, num_components):
+                for j in range(0, num_components):
+                    pci_data = loadings[:, i]
+                    pcj_data = loadings[:, j]
+                    #figure_scatter_loadings_multiplot = go.Scatter(x=pci_data, y=pcj_data)
+                    # if i == j:
+                    #     amount_of_variance = variance_info['individual'][i]
+                    #     multiplot_figure.add_trace(go.Scatter(x=[1, 1],y=[1, 2], text=[f"PC{i+1}", f"{amount_of_variance}"], mode='text'))
+                    # else:
+                    multiplot_figure.add_trace(go.Scatter(x=pci_data, y=pcj_data, mode='markers'), row = i+1, col = j+1)
+
+
+            for i in range(0, num_components):
+                for j in range(0, num_components):
+                    multiplot_figure.update_xaxes(title_text = f"PC{i+1}", title_standoff = 3, row=i+1, col=j+1)
+                    multiplot_figure.update_yaxes(title_text = f"PC{j+1}", title_standoff = 0, row=i+1, col=j+1)
+            multiplot_figure.update_layout(title = "Principal Component Multiplot")
+            multiplot_figure_html = multiplot_figure.to_html(include_plotlyjs='cdn', config = {
+                'displayModeBar': True,
+                'responsive': True,
+                'scrollZoom': True
+
+            })
+            
+            self.web_view3.setHtml(multiplot_figure_html)
+
+            if resetAllPlots == True:
+                self.plot_list.append(multiplot_figure)
+                self.plots_html.append(multiplot_figure_html)
+            else:
+                self.plot_list[2] = multiplot_figure
+                self.plots_html[2] = multiplot_figure_html
+
+
+
+    def update_plot(self, result, plotNumber=-1):
+        """
+        Update the visualization plot with new data.
+        
+        Args:
+            result (tuple): Contains (X_reduced, variance_info, algorithm)
+                - X_reduced: The reduced dimensionality data
+                - variance_info: Information about explained variance (for PCA)
+                - algorithm: The algorithm used for reduction
+        """
 
 
 
 
+        #Reset plot list objects and plot list htmls (such as when choosing another clustering algorithm)
 
 
+        #Resetting and changing all plots
+        if plotNumber == -1:
+            
+            self.plots_html = []
+            self.plot_list = []
 
-        #variance_info['eigenvectors']
+            # First, store the result and unpack it
+            self.last_result = result
+
+            self.update_plot1(result, True)
+            self.update_plot2(result, True)
+            self.update_plot3(result, True)
+            self.update_plot4(result, True)
+        else:
+            if plotNumber == 1:
+                self.update_plot1(result, False)
+            elif plotNumber == 2:
+                self.update_plot2(result, False)
+            elif plotNumber == 3:
+                self.update_plot3(result, False)
+            elif plotNumber == 4:
+                self.update_plot4(result, False)
+            
+            #variance_info['eigenvectors']
 
     def update_plot_colors(self):
         """
@@ -2498,21 +2866,24 @@ class MainWindow(QMainWindow):
         Reapplies the current coloring mode to the existing plot data.
         """
         if hasattr(self, 'last_result'):
-            self.update_plot(self.last_result)
+            self.update_plot(self.last_result, 1)
 
-    def update_plot_ticks(self):
+    def update_plot_ticks(self, plotNumber):
         """
         Update the plot's axis ticks based on slider values.
         
         Updates both the display labels and the actual plot configuration.
         """
         # Update the labels
-        self.xticks_value_label.setText(str(self.xticks_slider.value()))
-        self.yticks_value_label.setText(str(self.yticks_slider.value()))
+
+        getattr(self, f"xticks_value_label_{plotNumber}").setText(str(getattr(self, f"xticks_slider_{plotNumber}").value()))
+        getattr(self, f"yticks_value_label_{plotNumber}").setText(str(getattr(self, f"yticks_slider_{plotNumber}").value()))
+        #self.xticks_value_label.setText(str(self.xticks_slider.value()))
+        #self.yticks_value_label.setText(str(self.yticks_slider.value()))
         
         # Update the plot if we have data
         if hasattr(self, 'last_result'):
-            self.update_plot(self.last_result)
+            self.update_plot(self.last_result, plotNumber)
 
     def go_to_page2(self):
         """
@@ -2951,6 +3322,7 @@ class MainWindow(QMainWindow):
 
             elif algorithm == "PLS-DA":
                 params['n_components'] = self.plsda_components.value()
+                params['class_label'] = self.plsda_dropdown.currentText()
 
             # Read shapes for the loading page
             data   = pd.read_csv(self.data_file)
@@ -2964,6 +3336,8 @@ class MainWindow(QMainWindow):
                 self.data_file, self.metadata_file,
                 covs, pasted, algorithm, params
             )
+
+            #CHANGE: Change call to update_plot to include extra parameter
             self.data_processor.finished.connect(self.update_plot)
             self.data_processor.finished.connect(lambda: self.content_widget.removeWidget(loading))
             # self.data_processor.finished.connect(lambda: self.content_widget.setCurrentIndex(0))
@@ -3021,7 +3395,7 @@ class MainWindow(QMainWindow):
         self.palette_combo.setEnabled(not is_gene_based)
         
         if not is_gene_based and hasattr(self, 'last_result'):
-            self.update_plot(self.last_result)
+            self.update_plot(self.last_result, -1)
 
     def update_gene_coloring(self):
         """
@@ -3032,7 +3406,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'last_result') and self.coloring_group.checkedId() == 1:
             gene_name = self.gene_input.toPlainText().strip()
             if gene_name:  # Only update if there's a gene name entered
-                self.update_plot(self.last_result)
+                self.update_plot(self.last_result, -1)
 
     def update_algorithm_parameters(self, algorithm):
         """
@@ -3162,8 +3536,32 @@ class MainWindow(QMainWindow):
             self.plsda_components.setValue(2)
             self.plsda_components.setFont(QFont(self.label_font.family(), 10))
             param_layout.addWidget(self.plsda_components)
+
+
+            #CHANGE: Add dropdown for metadata column selection for PLS-DA
+            param_widget2 = QWidget()
+            param_layout2 = QHBoxLayout(param_widget2)
+
+            label2 = QLabel("Select Class Label: ")
+            label2.setFont(QFont(self.label_font.family(), 10))
+            param_layout2.addWidget(label2)
+
+            if isinstance(self.metadata_file, pd.DataFrame):
+                dropdown_selection = self.metadata_file.columns.tolist()
+            else:
+                metadata = pd.read_csv(self.metadata_file)
+                dropdown_selection = metadata.columns.tolist()
+
+            self.plsda_dropdown = QComboBox()
+
+            self.plsda_dropdown.addItems(dropdown_selection)
+        
+            param_layout2.addWidget(self.plsda_dropdown)
+
+
             
             self.algorithm_params_layout.addWidget(param_widget)
+            self.algorithm_params_layout.addWidget(param_widget2)
 
         # Add some spacing at the bottom
         self.algorithm_params_layout.addStretch()
@@ -3351,7 +3749,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(10)
         layout.setContentsMargins(15, 15, 15, 15)
 
-    def setup_plot_customization_controls(self, parent_layout):
+    def setup_plot_customization_controls(self, parent_layout, plotNumber):
         """
         Create plot customization controls.
         
@@ -3410,18 +3808,33 @@ class MainWindow(QMainWindow):
         title_layout.setSpacing(15)
         
         title_label = QLabel("Plot Title:")
-        self.plot_title = QLineEdit()
-        self.plot_title.setPlaceholderText("Enter plot title")
+
+        #CHANGE: Change self.plot_title to self.plot_title_{PLOTNumber}
+        #self.plot_title = QLineEdit()
+
+        setattr(self, f"plot_title_{plotNumber}", QLineEdit())
+
+        getattr(self, f"plot_title_{plotNumber}").setPlaceholderText("Enter plot title")
+
+        #self.plot_title.setPlaceholderText("Enter plot title")
         title_layout.addWidget(title_label)
-        title_layout.addWidget(self.plot_title)
+        #title_layout.addWidget(self.plot_title)
+        title_layout.addWidget(getattr(self, f"plot_title_{plotNumber}"))
         
         # Title font size
         title_size_label = QLabel("Title Size:")
-        self.title_size = QSpinBox()
-        self.title_size.setRange(8, 40)
-        self.title_size.setValue(24)
+
+        setattr(self, f"title_size_{plotNumber}", QSpinBox())
+        
+        title_size_obj = getattr(self, f"title_size_{plotNumber}")
+        title_size_obj.setRange(8, 40)
+        title_size_obj.setValue(24)
+
+        #self.title_size = QSpinBox()
+        #self.title_size.setRange(8, 40)
+        #self.title_size.setValue(24)
         title_layout.addWidget(title_size_label)
-        title_layout.addWidget(self.title_size)
+        title_layout.addWidget(title_size_obj)
         
         customization_layout.addWidget(title_widget)
 
@@ -3432,18 +3845,37 @@ class MainWindow(QMainWindow):
         x_label_layout.setSpacing(15)
         
         x_label = QLabel("X-axis Label:")
-        self.x_axis_label = QLineEdit()
-        self.x_axis_label.setPlaceholderText("Enter x-axis label")
+
+        setattr(self, f"x_axis_label_{plotNumber}", QLineEdit())
+        #self.x_axis_label = QLineEdit()
+        
+        x_axis_label_obj = getattr(self, f"x_axis_label_{plotNumber}")
+        x_axis_label_obj.setPlaceholderText("Enter x-axis label")
+
+        #self.x_axis_label.setPlaceholderText("Enter x-axis label")
         x_label_layout.addWidget(x_label)
-        x_label_layout.addWidget(self.x_axis_label)
+        #x_label_layout.addWidget(self.x_axis_label)
+        x_label_layout.addWidget(x_axis_label_obj)
         
         # X-axis font size
         x_size_label = QLabel("Size:")
-        self.x_label_size = QSpinBox()
-        self.x_label_size.setRange(8, 40)
-        self.x_label_size.setValue(18)
+
+        setattr(self, f"x_label_size_{plotNumber}", QSpinBox())
+
+
+        #self.x_label_size = QSpinBox()
+
+        x_label_size_obj = getattr(self, f"x_label_size_{plotNumber}")
+
+        x_label_size_obj.setRange(8, 40)
+        x_label_size_obj.setValue(18)
+
+
+        #self.x_label_size.setRange(8, 40)
+        #self.x_label_size.setValue(18)
         x_label_layout.addWidget(x_size_label)
-        x_label_layout.addWidget(self.x_label_size)
+        #x_label_layout.addWidget(self.x_label_size)
+        x_label_layout.addWidget(x_label_size_obj)
         
         customization_layout.addWidget(x_label_widget)
 
@@ -3454,18 +3886,38 @@ class MainWindow(QMainWindow):
         y_label_layout.setSpacing(15)
         
         y_label = QLabel("Y-axis Label:")
-        self.y_axis_label = QLineEdit()
-        self.y_axis_label.setPlaceholderText("Enter y-axis label")
+        #self.y_axis_label = QLineEdit()
+        #self.y_axis_label.setPlaceholderText("Enter y-axis label")
+
+        setattr(self, f"y_axis_label_{plotNumber}", QLineEdit())
+
+        y_axis_label_obj = getattr(self, f"y_axis_label_{plotNumber}")
+        y_axis_label_obj.setPlaceholderText("Enter y-axis label")
+
+
         y_label_layout.addWidget(y_label)
-        y_label_layout.addWidget(self.y_axis_label)
+        #y_label_layout.addWidget(self.y_axis_label)
+
+        y_label_layout.addWidget(y_axis_label_obj)
+
+
         
         # Y-axis font size
         y_size_label = QLabel("Size:")
-        self.y_label_size = QSpinBox()
-        self.y_label_size.setRange(8, 40)
-        self.y_label_size.setValue(18)
+
+        setattr(self, f"y_label_size_{plotNumber}", QSpinBox())
+
+        y_label_size_obj = getattr(self, f"y_label_size_{plotNumber}")
+
+        y_label_size_obj.setRange(8, 40)
+        y_label_size_obj.setValue(18)
+
+        #self.y_label_size = QSpinBox()
+        #self.y_label_size.setRange(8, 40)
+        #self.y_label_size.setValue(18)
         y_label_layout.addWidget(y_size_label)
-        y_label_layout.addWidget(self.y_label_size)
+        #y_label_layout.addWidget(self.y_label_size)
+        y_label_layout.addWidget(y_label_size_obj)
         
         customization_layout.addWidget(y_label_widget)
 
@@ -3473,16 +3925,27 @@ class MainWindow(QMainWindow):
         parent_layout.addWidget(customization_frame)
 
         # Connect signals
-        self.plot_title.textChanged.connect(self.update_plot_customization)
-        self.title_size.valueChanged.connect(self.update_plot_customization)
-        self.x_axis_label.textChanged.connect(self.update_plot_customization)
-        self.x_label_size.valueChanged.connect(self.update_plot_customization)
-        self.y_axis_label.textChanged.connect(self.update_plot_customization)
-        self.y_label_size.valueChanged.connect(self.update_plot_customization)
 
-    def update_plot_customization(self):
+
+        getattr(self, f"plot_title_{plotNumber}").textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        getattr(self, f"title_size_{plotNumber}").valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        getattr(self, f"x_axis_label_{plotNumber}").textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        getattr(self, f"x_label_size_{plotNumber}").valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        getattr(self, f"y_axis_label_{plotNumber}").textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        getattr(self, f"y_label_size_{plotNumber}").valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+
+        #self.plot_title.textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        #self.title_size.valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        
+        #self.x_axis_label.textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        
+        #self.x_label_size.valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        #self.y_axis_label.textChanged.connect(lambda: self.update_plot_customization(plotNumber))
+        #self.y_label_size.valueChanged.connect(lambda: self.update_plot_customization(plotNumber))
+
+    def update_plot_customization(self, plotNumber):
         if hasattr(self, 'last_result'):
-            self.update_plot(self.last_result)
+            self.update_plot(self.last_result, plotNumber)
 
     def setup_confidence_interval_controls(self, parent_layout):
         """
@@ -3607,7 +4070,7 @@ class MainWindow(QMainWindow):
         
         # Update plot if we have data
         if hasattr(self, 'last_result'):
-            self.update_plot(self.last_result)
+            self.update_plot(self.last_result, 1)
 
     def calculate_confidence_intervals(self, X_reduced):
         """

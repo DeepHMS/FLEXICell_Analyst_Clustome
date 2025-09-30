@@ -5,6 +5,8 @@ ClustOme — Dual-Dataset Edition (Genes + Proteins)
 + Plot type dropdown (Scatter/Biplot/Loadings/Scree/VIP by algorithm)
 + Component pair dropdown (1 vs 2, 1 vs 3, 2 vs 3, …)
 + Controls at the bottom (scrollable), plots scrollable
++ Robust .h5ad support (sparse-safe; TruncatedSVD PCA; UMAP on sparse; t-SNE on SVD)
++ Plotly forced to SVG rendering (avoids WebGL/GPU requirement)
 """
 
 # ---- Safe Qt flags (Wayland/Crostini) ----
@@ -20,8 +22,12 @@ for f in ["--disable-gpu", "--disable-gpu-compositing", "--use-gl=swiftshader"]:
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
 # ------------------------------------------
 
+# ---- Plot rendering mode (force SVG; optional downsample for huge sets) ----
+FORCE_SVG = True     # Ensures Plotly uses SVG (no WebGL dependency)
+MAX_POINTS = 80000   # If > this many samples and FORCE_SVG, randomly subsample
+
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -37,10 +43,13 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtWebEngineWidgets import QWebEngineView, QWebEngineSettings
 
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
-from sklearn.decomposition import PCA
+from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.manifold import TSNE
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.cluster import KMeans, DBSCAN
+
+from scipy import sparse as sp
+from scipy.spatial import ConvexHull
 
 # Optional UMAP
 try:
@@ -53,7 +62,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 from plotly.colors import sequential, qualitative, diverging
-from scipy.spatial import ConvexHull
 
 # ======= Header/Footer images (optional) =======
 IMAGE_WORDMARK = "logo.png"
@@ -105,6 +113,120 @@ def _confidence_ellipse(x, y, n_std=2.0, num=200):
     ellipse = ellipse @ R.T + np.array([x.mean(), y.mean()])
     return ellipse[:,0], ellipse[:,1]
 
+# ---------- robust h5ad helpers ----------
+def _ensure_anndata():
+    try:
+        import anndata  # noqa: F401
+        import h5py     # noqa: F401
+    except Exception as e:
+        raise RuntimeError(
+            "Reading .h5ad requires 'anndata' and 'h5py'. "
+            "Install: pip install -U anndata h5py\n\n" + str(e)
+        )
+
+def _read_h5ad_matrix(path: str, prefer_layer: Optional[str] = None):
+    """
+    Return (X, obs_names, var_names) where X is dense np.ndarray or CSR sparse.
+    Never densifies the whole matrix.
+    """
+    _ensure_anndata()
+    import anndata
+
+    ad = anndata.read_h5ad(path)
+    X = ad.X
+
+    # Optional preferred layer
+    if prefer_layer and prefer_layer in getattr(ad, "layers", {}):
+        X = ad.layers[prefer_layer]
+
+    # Fallback to common layers if X empty
+    def _is_empty(x):
+        try:
+            sh = x.shape
+            return sh[0] == 0 or sh[1] == 0
+        except Exception:
+            return x is None
+
+    if _is_empty(X):
+        for lyr in ("logcounts", "log1p", "counts", "data"):
+            if lyr in getattr(ad, "layers", {}):
+                X = ad.layers[lyr]
+                break
+
+    # Convert to efficient sparse if possible
+    if sp.issparse(X):
+        X = X.tocsr()
+
+    return X, ad.obs_names.copy(), ad.var_names.copy()
+
+def _read_table_any(path: str, want: str = "data") -> pd.DataFrame:
+    """
+    want='data' -> small preview DataFrame (to keep UI preview safe on h5ad)
+    want='meta' -> full metadata DataFrame (ad.obs or CSV/XLSX table)
+    """
+    if not path:
+        raise ValueError("No file selected.")
+    lo = path.lower()
+    if lo.endswith(".csv"):
+        return pd.read_csv(path)
+    if lo.endswith(".xlsx"):
+        return pd.read_excel(path)
+    if lo.endswith((".h5ad", ".rh5ad")):
+        _ensure_anndata()
+        import anndata
+        ad = anndata.read_h5ad(path)
+        if want == "meta":
+            meta = ad.obs.copy()
+            meta.index.name = meta.index.name or "obs"
+            return meta
+        # small preview for UI: first 50 x 12 slice
+        X = ad.X
+        n_preview_r = min(50, ad.n_obs)
+        n_preview_c = min(12, ad.n_vars)
+        if sp.issparse(X):
+            prev = X[:n_preview_r, :n_preview_c].toarray()
+        else:
+            prev = np.asarray(X)[:n_preview_r, :n_preview_c]
+        df_prev = pd.DataFrame(prev, index=ad.obs_names[:n_preview_r], columns=ad.var_names[:n_preview_c])
+        return df_prev
+    raise ValueError("Unsupported file type: " + path)
+
+def _align_by_obs_names(X, obs_names_from_X: pd.Index, meta_df: pd.DataFrame):
+    """Return X_aligned, meta_aligned, aligned_index (intersection order)."""
+    # cast both to string labels for matching
+    xi = pd.Index(obs_names_from_X.astype(str), name="obs")
+
+    # Build a string-indexed view of meta to avoid dtype surprises
+    meta_str = meta_df.copy()
+    meta_str.index = meta_str.index.astype(str)
+    mi = pd.Index(meta_str.index, name="obs")
+
+    inter = xi.intersection(mi)
+    if len(inter) == 0:
+        # Try to use a meta column as index
+        for cand in ("obs", "sample", "samples", "cell", "cells", "barcode", "barcodes"):
+            if cand in meta_df.columns:
+                tmp = meta_df.copy()
+                idx_col = tmp[cand].astype(str)
+                tmp.index = idx_col
+                meta_str = tmp
+                mi = pd.Index(meta_str.index, name=cand)
+                inter = xi.intersection(mi)
+                if len(inter):
+                    break
+
+    if len(inter) == 0:
+        return None, None, None
+
+    # Reorder to 'inter'
+    meta_aligned = meta_str.loc[inter].copy()
+    pos = xi.get_indexer(inter)  # positions in X
+    if sp.issparse(X):
+        X_aligned = X[pos, :]
+    else:
+        X_aligned = np.asarray(X)[pos, :]
+    return X_aligned, meta_aligned, inter
+
 # ----------------------------
 # Data structures
 # ----------------------------
@@ -128,7 +250,7 @@ class DatasetConfig:
     algorithm: str = "PCA"  # PCA | UMAP | t-SNE | PLS-DA
     params: AlgoParams = field(default_factory=AlgoParams)
 
-    data_df: Optional[pd.DataFrame] = None
+    data_df: Optional[pd.DataFrame] = None  # preview only for h5ad
     meta_df: Optional[pd.DataFrame] = None
     features_available: List[str] = field(default_factory=list)
     covariates_available: List[str] = field(default_factory=list)
@@ -144,17 +266,8 @@ class DataProcessor(QThread):
         super().__init__()
         self.cfg = cfg
 
-    def _read_any(self, path: str) -> pd.DataFrame:
-        if path.lower().endswith('.csv'):
-            return pd.read_csv(path)
-        if path.lower().endswith('.xlsx'):
-            return pd.read_excel(path)
-        if path.lower().endswith('.h5ad'):
-            import anndata
-            ad = anndata.read_h5ad(path)
-            try:  return ad.to_df()
-            except Exception: return ad.obs
-        raise ValueError('Unsupported file type: '+path)
+    def _read_any(self, path: str, want: str = 'data') -> pd.DataFrame:
+        return _read_table_any(path, want=want)
 
     def _residualize(self, X: np.ndarray, meta_df: pd.DataFrame, covs: List[str]) -> np.ndarray:
         if not covs: return X
@@ -163,7 +276,7 @@ class DataProcessor(QThread):
             if c not in meta_df.columns: continue
             s = meta_df[c]
             if pd.api.types.is_numeric_dtype(s):
-                cols.append(s.values.reshape(-1, 1))
+                cols.append(pd.to_numeric(s, errors="coerce").fillna(0.0).values.reshape(-1, 1))
             else:
                 enc = OneHotEncoder(sparse=False, handle_unknown='ignore')
                 arr = enc.fit_transform(s.astype(str).values.reshape(-1, 1))
@@ -180,10 +293,6 @@ class DataProcessor(QThread):
 
     @staticmethod
     def _compute_pls_vip(pls: PLSRegression, Xs: np.ndarray, Y: np.ndarray) -> np.ndarray:
-        """
-        VIP scores per feature for PLSRegression.
-        Returns array of shape (n_features,) with VIP scores aggregated across components.
-        """
         W = pls.x_weights_              # (p, A)
         T = pls.x_scores_               # (n, A)
         Q = pls.y_loadings_             # (q, A)
@@ -211,40 +320,92 @@ class DataProcessor(QThread):
 
     def run(self):
         name = self.cfg.name
-        total_units = 8
+        total_units = 9
         done = 0
         try:
+            # --- Read data/meta ---
             self._emit(done, total_units, "Reading data file…")
-            data_df = self._read_any(self.cfg.data_file); done += 1; self._emit(done, total_units, "Data loaded")
-            self._emit(done, total_units, "Reading metadata file…")
-            meta_df = self._read_any(self.cfg.meta_file); done += 1; self._emit(done, total_units, "Metadata loaded")
-
-            self._emit(done, total_units, "Aligning rows…")
-            if len(data_df) != len(meta_df):
-                data_df = data_df.reset_index(drop=True)
-                meta_df = meta_df.reset_index(drop=True)
-            done += 1; self._emit(done, total_units, "Rows aligned")
-
-            self._emit(done, total_units, "Selecting features…")
-            if self.cfg.pasted_features:
-                keep = [f for f in self.cfg.pasted_features if f in data_df.columns]
-                if not keep:
-                    raise ValueError(f"{name}: None of the pasted features are in the data.")
-                data_df = data_df[keep]
-                features_used = keep
+            lo = (self.cfg.data_file or "").lower()
+            if lo.endswith(".h5ad") or lo.endswith(".rh5ad"):
+                X_mat, obs_names, var_names = _read_h5ad_matrix(self.cfg.data_file)
+                data_preview = _read_table_any(self.cfg.data_file, want="data")  # small preview for UI only
             else:
-                features_used = list(data_df.columns)
-            done += 1; self._emit(done, total_units, f"Using {len(features_used)} features")
+                data_preview = self._read_any(self.cfg.data_file, want='data')
+                var_names = data_preview.columns
+                obs_names = data_preview.index
+                X_mat = np.asarray(data_preview.values)
+            done += 1; self._emit(done, total_units, "Data loaded")
 
+            self._emit(done, total_units, "Reading metadata file…")
+            meta_df = self._read_any(self.cfg.meta_file, want='meta')
+            done += 1; self._emit(done, total_units, "Metadata loaded")
+
+            # --- Align ---
+            self._emit(done, total_units, "Aligning rows by obs/sample IDs…")
+            X_mat, meta_df, aligned_idx = _align_by_obs_names(X_mat, obs_names, meta_df)
+            if X_mat is None or meta_df is None:
+                raise ValueError(f"{name}: Could not align data and metadata by sample IDs.")
+            done += 1; self._emit(done, total_units, f"Rows aligned: {X_mat.shape[0]} samples")
+
+            # --- Feature selection (by name) ---
+            self._emit(done, total_units, "Selecting features…")
+            feature_names = list(map(str, var_names))
+            if self.cfg.pasted_features:
+                feat_set = set(self.cfg.pasted_features)
+                keep_idx = [i for i, f in enumerate(feature_names) if f in feat_set]
+                if not keep_idx:
+                    raise ValueError(f"{name}: None of the pasted features are in the data.")
+                if sp.issparse(X_mat):
+                    X_mat = X_mat[:, keep_idx]
+                else:
+                    X_mat = X_mat[:, keep_idx]
+                feature_names = [feature_names[i] for i in keep_idx]
+            if len(feature_names) < 2:
+                raise ValueError(f"{name}: Need at least 2 features to plot.")
+            done += 1; self._emit(done, total_units, f"Using {len(feature_names)} features")
+
+            # --- Covariate regression (skip for huge sparse to stay memory-safe) ---
             self._emit(done, total_units, "Regressing covariates…")
-            X = data_df.values.astype(float)
-            X = self._residualize(X, meta_df, self.cfg.selected_covariates)
-            done += 1; self._emit(done, total_units, "Covariate regression done")
+            residualization_skipped = False
+            if self.cfg.selected_covariates:
+                if sp.issparse(X_mat) and (X_mat.shape[0] * X_mat.shape[1] > 5_000_000):
+                    residualization_skipped = True   # safe path for very large sparse
+                else:
+                    cols = []
+                    for c in self.cfg.selected_covariates:
+                        if c not in meta_df.columns: continue
+                        s = meta_df[c]
+                        if pd.api.types.is_numeric_dtype(s):
+                            cols.append(pd.to_numeric(s, errors="coerce").fillna(0.0).values.reshape(-1, 1))
+                        else:
+                            enc = OneHotEncoder(sparse=False, handle_unknown='ignore')
+                            arr = enc.fit_transform(s.astype(str).values.reshape(-1, 1))
+                            if arr.shape[1] > 1: arr = arr[:, 1:]
+                            cols.append(arr)
+                    if cols:
+                        C = np.column_stack(cols)
+                        C = np.column_stack([np.ones((C.shape[0], 1)), C])
+                        if sp.issparse(X_mat):
+                            X_dense = X_mat.toarray()
+                            beta, *_ = np.linalg.lstsq(C, X_dense, rcond=None)
+                            X_mat = X_dense - (C @ beta)
+                        else:
+                            beta, *_ = np.linalg.lstsq(C, X_mat, rcond=None)
+                            X_mat = X_mat - (C @ beta)
+                    else:
+                        residualization_skipped = True
+            done += 1; self._emit(done, total_units, "Covariate regression done" if not residualization_skipped else "Covariate regression skipped (sparse/large)")
 
+            # --- Standardize ---
             self._emit(done, total_units, "Standardizing features…")
-            Xs = StandardScaler().fit_transform(X)
+            if sp.issparse(X_mat):
+                scaler = StandardScaler(with_mean=False)   # keeps sparse
+                Xs = scaler.fit_transform(X_mat)
+            else:
+                Xs = StandardScaler().fit_transform(np.asarray(X_mat, dtype=float))
             done += 1; self._emit(done, total_units, "Standardization done")
 
+            # --- Algorithms ---
             algo = (self.cfg.algorithm or 'PCA').upper()
             params = self.cfg.params
             self._emit(done, total_units, f"Computing embedding: {algo}…")
@@ -252,35 +413,53 @@ class DataProcessor(QThread):
             payload = {
                 'algorithm': algo,
                 'X_scaled': Xs,
-                'data_df': data_df,
+                'X_mat': X_mat,                    # for on-demand feature coloring
+                'feature_names': feature_names,    # all (post-selection)
+                'features_used': feature_names,    # alias used by plotting code
+                'data_df': data_preview,           # preview only (may not match full n)
                 'meta_df': meta_df,
-                'features_used': features_used,
-                'variance_info': None,           # PCA specifics
+                'variance_info': None,
                 'pca_components': None,
-                'pls_vip': None,                 # PLS-DA specifics
+                'pls_vip': None,
                 'pls_components': None,
                 'X_red': None,
-                'max_components': 2              # default
+                'max_components': 2
             }
 
             if algo == 'PCA':
                 ncomp = max(2, int(params.n_components))
-                pca = PCA(n_components=ncomp)
-                Xred = pca.fit_transform(Xs)
-                payload['X_red'] = Xred
-                payload['variance_info'] = {
-                    'individual': pca.explained_variance_ratio_.tolist(),
-                    'cumulative': np.cumsum(pca.explained_variance_ratio_).tolist(),
-                    'eigenvalues': pca.explained_variance_.tolist()
-                }
-                payload['pca_components'] = pca.components_  # (ncomp, p)
-                payload['max_components'] = min(ncomp, Xred.shape[1])
+                if sp.issparse(Xs):
+                    svd = TruncatedSVD(n_components=ncomp, random_state=42)
+                    Xred = svd.fit_transform(Xs)        # dense (n x ncomp)
+                    payload['X_red'] = Xred
+                    payload['variance_info'] = {
+                        'individual': svd.explained_variance_ratio_.tolist(),
+                        'cumulative': np.cumsum(svd.explained_variance_ratio_).tolist(),
+                    }
+                    payload['pca_components'] = svd.components_           # (ncomp, p)
+                    payload['max_components'] = min(ncomp, Xred.shape[1])
+                else:
+                    pca = PCA(n_components=ncomp, random_state=42)
+                    Xred = pca.fit_transform(Xs)
+                    payload['X_red'] = Xred
+                    payload['variance_info'] = {
+                        'individual': pca.explained_variance_ratio_.tolist(),
+                        'cumulative': np.cumsum(pca.explained_variance_ratio_).tolist(),
+                        'eigenvalues': pca.explained_variance_.tolist()
+                    }
+                    payload['pca_components'] = pca.components_
+                    payload['max_components'] = min(ncomp, Xred.shape[1])
 
             elif algo in ('T-SNE','TSNE'):
+                # Do t-SNE on low-rank SVD embedding (dense n x k) to avoid full densification
+                k = 50
+                if sp.issparse(Xs):
+                    k = min(k, Xs.shape[1]-1) if Xs.shape[1] > 1 else 2
+                pre = TruncatedSVD(n_components=k, random_state=42).fit_transform(Xs)
                 ts = TSNE(n_components=2, perplexity=float(params.perplexity),
                           learning_rate=float(params.learning_rate), n_iter=int(params.n_iter),
                           init='pca', random_state=42)
-                Xred = ts.fit_transform(Xs)
+                Xred = ts.fit_transform(pre)
                 payload['X_red'] = Xred
                 payload['max_components'] = 2
 
@@ -290,24 +469,45 @@ class DataProcessor(QThread):
                 um = UMAP(n_components=max(2, int(params.n_components)),
                           n_neighbors=int(params.n_neighbors), min_dist=float(params.min_dist),
                           random_state=42)
+                # UMAP can accept sparse directly
                 Xred = um.fit_transform(Xs)
                 payload['X_red'] = Xred
-                payload['max_components'] = min(int(params.n_components), Xred.shape[1])
+                payload['max_components'] = min(int(params.n_components), Xred.shape[1] if Xred.ndim==2 else 2)
 
             elif algo in ('PLS-DA','PLSDA'):
                 col = params.class_label_col
                 if not col or col not in meta_df.columns:
                     raise ValueError(f"{name}: For PLS-DA, set a valid class label column in metadata.")
                 y = meta_df[col].astype(str).values.reshape(-1,1)
-                Y = OneHotEncoder(sparse=False).fit_transform(y)
+                Y = OneHotEncoder(sparse=False, handle_unknown="ignore").fit_transform(y)
                 ncomp = max(2, int(params.n_components))
-                pls = PLSRegression(n_components=ncomp)
-                pls.fit(Xs, Y)
-                X_scores = pls.x_scores_[:, :2]  # for scatter
-                payload['X_red'] = X_scores
-                payload['pls_components'] = pls.x_weights_  # (p, ncomp)
-                payload['pls_vip'] = self._compute_pls_vip(pls, Xs, Y)  # (p,)
-                payload['max_components'] = ncomp
+
+                if sp.issparse(Xs):
+                    # reduce to top-variance features then densify only that slice
+                    N_MAX = min(3000, Xs.shape[1])
+                    means = np.asarray(Xs.mean(axis=0)).ravel()
+                    sq = Xs.multiply(Xs).mean(axis=0)
+                    var = np.asarray(sq).ravel() - means**2
+                    idx = np.argsort(var)[::-1][:N_MAX]
+                    X_small = Xs[:, idx].toarray()
+                    pls = PLSRegression(n_components=ncomp)
+                    pls.fit(X_small, Y)
+                    X_scores = pls.x_scores_[:, :2]
+                    payload['X_red'] = X_scores
+                    payload['pls_components'] = pls.x_weights_      # (N_MAX, ncomp)
+                    vip_sel = DataProcessor._compute_pls_vip(pls, X_small, Y)
+                    vip_full = np.zeros(len(feature_names), dtype=float)
+                    vip_full[idx] = vip_sel
+                    payload['pls_vip'] = vip_full
+                    payload['max_components'] = ncomp
+                else:
+                    pls = PLSRegression(n_components=ncomp)
+                    pls.fit(Xs, Y)
+                    X_scores = pls.x_scores_[:, :2]
+                    payload['X_red'] = X_scores
+                    payload['pls_components'] = pls.x_weights_
+                    payload['pls_vip'] = DataProcessor._compute_pls_vip(pls, Xs, Y)
+                    payload['max_components'] = ncomp
 
             else:
                 raise ValueError(f"{name}: Unknown algorithm '{self.cfg.algorithm}'.")
@@ -656,16 +856,19 @@ class MainWindow(QMainWindow):
 
         def add_row(row: int, name: str):
             sec = self._section_frame(f'{name} Dataset — Files'); lay = sec.layout()
-            hb1 = QHBoxLayout(); btn_data = QPushButton('Choose Data (CSV/XLSX/h5ad)'); lbl_data = QLabel('No file chosen')
+            hb1 = QHBoxLayout(); btn_data = QPushButton('Choose Data (CSV/XLSX/h5ad/rh5ad)'); lbl_data = QLabel('No file chosen')
             hb1.addWidget(btn_data); hb1.addWidget(lbl_data, 1)
-            hb2 = QHBoxLayout(); btn_meta = QPushButton('Choose Metadata (CSV/XLSX/h5ad)'); lbl_meta = QLabel('No file chosen')
+            hb2 = QHBoxLayout(); btn_meta = QPushButton('Choose Metadata (CSV/XLSX/h5ad/rh5ad)'); lbl_meta = QLabel('No file chosen')
             hb2.addWidget(btn_meta); hb2.addWidget(lbl_meta, 1)
             hb3 = QHBoxLayout(); btn_prev_data = QPushButton('Preview Data'); btn_prev_meta = QPushButton('Preview Metadata')
             hb3.addWidget(btn_prev_data); hb3.addWidget(btn_prev_meta); hb3.addStretch(1)
             lay.addLayout(hb1); lay.addLayout(hb2); lay.addLayout(hb3)
 
             def choose(kind: str, label: QLabel):
-                path, _ = QFileDialog.getOpenFileName(self, f'Choose {name} {kind}', '', 'Data (*.csv *.xlsx *.h5ad)')
+                path, _ = QFileDialog.getOpenFileName(
+                    self, f'Choose {name} {kind}', '',
+                    'Data (*.csv *.xlsx *.h5ad *.rh5ad)'
+                )
                 if path:
                     label.setText(path)
                     cfg = self.datasets[name]
@@ -679,7 +882,10 @@ class MainWindow(QMainWindow):
             def preview(what: str):
                 cfg = self.datasets[name]
                 try:
-                    df = self._read_any(cfg.data_file if what=='data' else cfg.meta_file)
+                    if what == 'data':
+                        df = self._read_any(cfg.data_file, want='data')
+                    else:
+                        df = self._read_any(cfg.meta_file, want='meta')
                     self._show_preview_dialog(df, f'{name} {what.title()} Preview')
                 except Exception as e:
                     QMessageBox.warning(self, 'Preview error', str(e))
@@ -697,16 +903,8 @@ class MainWindow(QMainWindow):
         self._page_header_footer(outer, "Uploads", "ClustOme • Uploads")
         return self.stack.addTab(page, '1) Uploads')
 
-    def _read_any(self, path: Optional[str]) -> pd.DataFrame:
-        if not path: raise ValueError('No file selected.')
-        if path.lower().endswith('.csv'): return pd.read_csv(path)
-        if path.lower().endswith('.xlsx'): return pd.read_excel(path)
-        if path.lower().endswith('.h5ad'):
-            import anndata
-            ad = anndata.read_h5ad(path)
-            try: return ad.to_df()
-            except Exception: return ad.obs
-        raise ValueError('Unsupported file type.')
+    def _read_any(self, path: Optional[str], want: str = 'data') -> pd.DataFrame:
+        return _read_table_any(path, want=want)
 
     def _build_settings_page(self):
         page = QWidget()
@@ -791,7 +989,7 @@ class MainWindow(QMainWindow):
         if not w: return
         if cfg.meta_file:
             try:
-                meta = self._read_any(cfg.meta_file); cfg.meta_df = meta
+                meta = self._read_any(cfg.meta_file, want='meta'); cfg.meta_df = meta
                 cont: QWidget = w['cov_container']
                 for i in reversed(range(cont.layout().count())):
                     itm = cont.layout().itemAt(i); wid = itm.widget()
@@ -803,7 +1001,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, 'Metadata error', str(e))
         if cfg.data_file:
             try:
-                df = self._read_any(cfg.data_file); cfg.data_df = df; cfg.features_available = list(df.columns)
+                df = self._read_any(cfg.data_file, want='data')  # preview for h5ad
+                cfg.data_df = df; cfg.features_available = list(df.columns)
             except Exception as e:
                 QMessageBox.warning(self, 'Data error', str(e))
 
@@ -935,7 +1134,7 @@ class MainWindow(QMainWindow):
 
         def done(name: str, payload: object):
             self.payloads[name] = payload
-            self._on_progress_update(name, 8, 8, "Done")
+            self._on_progress_update(name, 9, 9, "Done")
             if len(self.payloads) == 2: self._after_both_finished()
 
         for name in ['Gene','Protein']:
@@ -973,7 +1172,6 @@ class MainWindow(QMainWindow):
         # Install controls per-plot per-dataset and draw
         for name in ['Gene','Protein']:
             p = self.payloads[name]
-            data_df, meta_df = p['data_df'], p['meta_df']
             has_pca = (p.get('algorithm','') == 'PCA' and p.get('pca_components') is not None)
             has_pls = (p.get('algorithm','') in ('PLS-DA','PLSDA') and p.get('pls_vip') is not None)
             maxc = int(p.get('max_components', 2))
@@ -983,8 +1181,11 @@ class MainWindow(QMainWindow):
 
             ctrl_tabs = self.result_controls_tabs[name]
             while ctrl_tabs.count(): ctrl_tabs.removeTab(0)
+            data_cols = p.get('feature_names', list(p['data_df'].columns) if p.get('data_df') is not None else [])
+            meta_cols = p['meta_df'].columns.tolist()
+
             for i in range(4):
-                panel = PlotControlsPanel(data_df.columns.tolist(), meta_df.columns.tolist(), has_pca, has_pls, maxc)
+                panel = PlotControlsPanel(data_cols, meta_cols, has_pca, has_pls, maxc)
                 panels.append(panel)
                 ctrl_tabs.addTab(panel, f"Controls {i+1}")
                 # Export buttons (clicked has optional bool)
@@ -1011,7 +1212,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(self.idx_results)
 
     def _preset_defaults(self, name: str, panels, payload):
-        meta = payload['meta_df']; data = payload['data_df']
+        meta = payload['meta_df']
+        feature_names = payload.get('feature_names', [])
         algo = payload.get('algorithm', '')
         cov_cats = [c for c in meta.columns if not pd.api.types.is_numeric_dtype(meta[c])]
         first_cov = cov_cats[0] if cov_cats else (meta.columns[0] if len(meta.columns) else None)
@@ -1027,7 +1229,8 @@ class MainWindow(QMainWindow):
         if p.max_components >= 3:
             p.cb_xcomp.setCurrentIndex(1); p.cb_ycomp.setCurrentIndex(2)
             p._sync_xy_to_pair()
-        if len(data.columns): p.cb_feature.setCurrentText(str(data.columns[0]))
+        if feature_names:
+            p.cb_feature.setCurrentText(str(feature_names[0]))
         p.cb_color_mode.setCurrentText('By Feature')
 
         # Plot 3: Scatter 1-3 covariate color + ellipse guide
@@ -1053,7 +1256,8 @@ class MainWindow(QMainWindow):
         p = self.payloads[name]
         panel = self.controls_panels[name][plot_idx]
         algo = p.get('algorithm', '')
-        data = p['data_df']; meta = p['meta_df']; feats = np.array(p['features_used'])
+        meta = p['meta_df']
+        feats = np.array(p['features_used'])
 
         plot_type = panel.cb_plot_type.currentText()
         pal = panel.get_palette()
@@ -1066,45 +1270,94 @@ class MainWindow(QMainWindow):
         if Xred is None and ('Scatter' in plot_type or 'Biplot' in plot_type):
             fig = go.Figure(); fig.update_layout(title=f"{name}: No embedding to plot"); self._show(name, plot_idx, fig); return
 
-        if plot_type == 'Scatter (components)' or (plot_type == 'Biplot (PCA)' and Xred is not None):
-            x = Xred[:, xi].copy(); y = Xred[:, yi].copy()
-            if panel.cb_swap.isChecked(): x, y = y, x
-            if panel.cb_flip_x.isChecked(): x = -x
-            if panel.cb_flip_y.isChecked(): y = -y
-            df = pd.DataFrame({'x': x, 'y': y})
+        # prepare coordinates (with optional downsample when forcing SVG)
+        x = Xred[:, xi].copy(); y = Xred[:, yi].copy()
+        if panel.cb_swap.isChecked(): x, y = y, x
+        if panel.cb_flip_x.isChecked(): x = -x
+        if panel.cb_flip_y.isChecked(): y = -y
 
+        sample_idx = None
+        if FORCE_SVG:
+            n = len(x)
+            if n > MAX_POINTS:
+                rng = np.random.default_rng(42)
+                sample_idx = np.sort(rng.choice(n, size=MAX_POINTS, replace=False))
+                x = x[sample_idx]; y = y[sample_idx]
+                meta_use = meta.iloc[sample_idx].reset_index(drop=True)
+            else:
+                meta_use = meta
+        else:
+            meta_use = meta
+
+        df = pd.DataFrame({'x': x, 'y': y})
+
+        if plot_type == 'Scatter (components)' or (plot_type == 'Biplot (PCA)' and Xred is not None):
             # coloring
             mode = panel.cb_color_mode.currentText(); legend_name = None
             if mode == 'By Feature':
                 col = panel.cb_feature.currentText()
-                if col in data.columns: df['color'] = data[col].values
+                found = False
+                # Try preview df if lengths match
+                if p.get('data_df') is not None and col in p['data_df'].columns and len(p['data_df']) == len(meta):
+                    col_vals = p['data_df'][col].values
+                    if sample_idx is not None: col_vals = col_vals[sample_idx]
+                    df['color'] = col_vals
+                    found = True
+                # Else, pull from big matrix
+                if not found and 'X_mat' in p and 'feature_names' in p:
+                    try:
+                        j = p['feature_names'].index(col)
+                        mat = p['X_mat']
+                        if sp.issparse(mat):
+                            col_vals = mat[:, j].toarray().ravel()
+                        else:
+                            col_vals = np.asarray(mat[:, j]).ravel()
+                        if sample_idx is not None: col_vals = col_vals[sample_idx]
+                        df['color'] = col_vals
+                        found = True
+                    except ValueError:
+                        pass
             elif mode == 'By Covariate':
                 col = panel.cb_cov.currentText()
-                if col in meta.columns:
-                    df['color'] = meta[col].values; legend_name = col
+                if col in meta_use.columns:
+                    df['color'] = meta_use[col].values; legend_name = col
             elif mode == 'KMeans':
-                k = int(panel.sb_k.value()); lab = KMeans(n_clusters=k, n_init='auto', random_state=42).fit_predict(Xred[:, [xi, yi]])
+                k = int(panel.sb_k.value())
+                pts = np.c_[df['x'].values, df['y'].values]
+                lab = KMeans(n_clusters=k, n_init='auto', random_state=42).fit_predict(pts)
                 df['color'] = lab.astype(str); legend_name = 'cluster'
             elif mode == 'DBSCAN':
                 eps = float(panel.db_eps.value()); ms = int(panel.sb_min_samples.value())
-                lab = DBSCAN(eps=eps, min_samples=ms).fit(Xred[:, [xi, yi]]).labels_.astype(str)
+                pts = np.c_[df['x'].values, df['y'].values]
+                lab = DBSCAN(eps=eps, min_samples=ms).fit_predict(pts).astype(str)
                 df['color'] = lab; legend_name = 'dbscan'
 
             marker_style = dict(size=int(panel.sb_size.value()), opacity=float(panel.db_opacity.value()),
                                 line=dict(width=float(panel.db_outline.value())))
+
+            render_mode = 'svg' if FORCE_SVG else 'auto'
             if 'color' in df:
-                fig = px.scatter(df, x='x', y='y', color='color', color_discrete_sequence=pal,
-                                 color_continuous_scale=pal, labels={'color': legend_name} if legend_name else None)
+                fig = px.scatter(
+                    df, x='x', y='y', color='color',
+                    render_mode=render_mode,
+                    color_discrete_sequence=pal,
+                    color_continuous_scale=pal,
+                    labels={'color': legend_name} if legend_name else None
+                )
             else:
-                fig = px.scatter(df, x='x', y='y')
+                fig = px.scatter(
+                    df, x='x', y='y',
+                    render_mode=render_mode
+                )
             fig.update_traces(marker=marker_style)
+
             # Guides
             gcol = panel.cb_guide_group.currentText()
-            if gcol != '<none>' and gcol in meta.columns:
-                groups = meta[gcol].astype(str).values
+            if gcol != '<none>' and gcol in meta_use.columns:
+                groups = meta_use[gcol].astype(str).values
                 for g in np.unique(groups):
                     idx = np.where(groups == g)[0]
-                    gx, gy = x[idx], y[idx]
+                    gx, gy = df['x'].values[idx], df['y'].values[idx]
                     if panel.cb_hull.isChecked() and len(idx) >= 3:
                         try:
                             hull = ConvexHull(np.c_[gx, gy]); hv = hull.vertices
@@ -1169,7 +1422,7 @@ class MainWindow(QMainWindow):
             self._show(name, plot_idx, fig); return
 
         if plot_type == 'Loadings (PLS-DA)':
-            P = p.get('pls_components', None)  # (p, ncomp)
+            P = p.get('pls_components', None)  # (p_selected, ncomp) if sparse-reduced
             if P is None:
                 fig = go.Figure(); fig.update_layout(title=f"{name}: PLS-DA loadings not available")
                 self._show(name, plot_idx, fig); return
@@ -1178,7 +1431,8 @@ class MainWindow(QMainWindow):
             load = P[:, ci]
             topN = int(panel.sb_topN.value())
             idx = np.argsort(np.abs(load))[::-1][:topN]
-            fig = go.Figure(go.Bar(x=feats[idx], y=load[idx]))
+            labels = feats[:len(load)][idx] if len(load) <= len(feats) else feats[idx]
+            fig = go.Figure(go.Bar(x=labels, y=load[idx]))
             fig.update_layout(title=f"{name} — PLS-DA Loadings (Comp {ci+1})",
                               xaxis_title="Feature", yaxis_title="Loading")
             self._show(name, plot_idx, fig); return
@@ -1231,17 +1485,13 @@ class MainWindow(QMainWindow):
 
     # ---------- Summary helper ----------
     def _recommended_components_text(self, payload: dict) -> str:
-        """
-        HTML summary: which PCs to prepare (PCA) and how to use VIP/Loadings (PLS-DA).
-        """
         algo = payload.get('algorithm', '')
         lines = []
 
-        # PCA guidance
         if algo == 'PCA' and payload.get('variance_info'):
             var_info = payload['variance_info']
-            indiv = np.array(var_info.get('individual', []), dtype=float)   # per-PC variance ratio
-            cum = np.array(var_info.get('cumulative', []), dtype=float)     # cumulative
+            indiv = np.array(var_info.get('individual', []), dtype=float)
+            cum = np.array(var_info.get('cumulative', []), dtype=float)
 
             k90 = None
             for i, c in enumerate(cum, start=1):
@@ -1259,7 +1509,6 @@ class MainWindow(QMainWindow):
                 lines.append(f"Cumulative after PC{k90}: <b>{cum[k90-1]*100:.1f}%</b>")
             lines.append("Inspect <i>Scree (PCA)</i> to verify K, <i>Loadings (PCA)</i> for top features, and <i>Biplot (PCA)</i> for feature arrows.")
 
-        # PLS-DA guidance
         if algo in ('PLS-DA', 'PLSDA'):
             vip = payload.get('pls_vip', None)
             ncomp = int(payload.get('max_components', 2))

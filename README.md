@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="figures/FLEXICell_Analyst_animation.gif" width="260" alt="Single cells forming clusters">
+  <img src="figures/loading.gif.GIF" width="260" alt="Single cells forming clusters">
 </p>
 
 <p align="center">
@@ -193,10 +193,7 @@ The example uses only NumPy, pandas and SciPy and runs with `python run_example.
 
 If FLEXI-Cell Analyst contributes to your research, publication, presentation or analysis workflow, please acknowledge FLEXI-Cell Analyst in the appropriate section of your work.
 
-## Developer
-
-**[Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)**<br>
-Boston Children's Hospital, Harvard Medical School
+## Developer **[Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)**<br>
 
 Questions, problems and feature requests are welcome through this repository's Issues tab.
 

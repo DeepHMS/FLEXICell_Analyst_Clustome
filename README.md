@@ -192,8 +192,7 @@ The example uses only NumPy, pandas and SciPy and runs with `python run_example.
 ## Citing
 
 If FLEXI-Cell Analyst contributes to your research, publication, presentation or analysis workflow, please acknowledge FLEXI-Cell Analyst in the appropriate section of your work.
-
-## Developer [Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)<br>
+Developer: [Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)<br>
 
 Questions, problems and feature requests are welcome through this repository's Issues tab.
 

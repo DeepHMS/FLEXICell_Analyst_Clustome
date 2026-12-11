@@ -34,7 +34,7 @@ The **Clustome** module goes one step further: it places single-cell transcripto
 
 ### Access
 
-🚀 **Access the live web application "FLEXI-Cell Analyst" here:**. No installation, programming or account is needed.
+🚀 **Access the live web application "FLEXI-Cell Analyst v2.2" here:**. No installation, programming or account is needed.
 
 <p align="center">
   <a href="https://deepbiswas-flexicell-analyst.hf.space/"><b>➜ FLEXICell_Analyst_v2.2</b></a>

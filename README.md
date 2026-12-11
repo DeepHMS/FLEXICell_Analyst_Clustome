@@ -34,7 +34,7 @@ The **Clustome** module goes one step further: it places single-cell transcripto
 
 ### Access
 
-FLEXI-Cell Analyst runs entirely online. No installation, programming or account is needed.
+🚀 **Access the live web application "FLEXI-Cell Analyst v2.2" here:**. No installation, programming or account is needed.
 
 <p align="center">
   <a href="https://deepbiswas-flexicell-analyst.hf.space/"><b>➜ FLEXICell_Analyst_v2.2</b></a>
@@ -192,16 +192,12 @@ The example uses only NumPy, pandas and SciPy and runs with `python run_example.
 ## Citing
 
 If FLEXI-Cell Analyst contributes to your research, publication, presentation or analysis workflow, please acknowledge FLEXI-Cell Analyst in the appropriate section of your work.
-
-## Developer
-
-**[Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)**<br>
-Boston Children's Hospital, Harvard Medical School
+Developer: [Dr. Deeptarup Biswas](https://www.linkedin.com/in/deeptarup-biswas-039825178/)<br>
 
 Questions, problems and feature requests are welcome through this repository's Issues tab.
 
 ## Copyright
 
-© 2026 Deeptarup Biswas. All rights reserved. No licence is granted to copy, modify or redistribute this software without the developer's written permission. FLEXI-Cell Analyst is an analysis aid: users remain responsible for their data and for checking and interpreting the results.
+All rights reserved. No licence is granted to copy, modify or redistribute this software without the developer's written permission. FLEXI-Cell Analyst is an analysis aid: users remain responsible for their data and for checking and interpreting the results.
 
 <sub>FLEXI-Cell Analyst is built with FastAPI, pandas, NumPy, SciPy, scikit-learn, UMAP, Harmony, Plotly and ReportLab, and uses the IBM Plex typeface. These components remain under their own licences.</sub>

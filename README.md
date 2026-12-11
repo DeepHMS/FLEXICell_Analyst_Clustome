@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="figures/FLEXICell_Analyst_animation.gif" width="260" alt="Single cells forming clusters">
+  <img src="figures/loading.gif.GIF" width="260" alt="Single cells forming clusters">
 </p>
 
 <p align="center">

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a🚀 **Access the live web application here:** href="https://deepbiswas-flexicell-analyst.hf.space/"><img src="https://img.shields.io/badge/Open%20the%20app-FLEXI--Cell%20Analyst-7CC8F2?style=for-the-badge&labelColor=0B6BA8" alt="Open the app"></a>
+  <a href="https://deepbiswas-flexicell-analyst.hf.space/"><img src="https://img.shields.io/badge/Open%20the%20app-FLEXI--Cell%20Analyst-7CC8F2?style=for-the-badge&labelColor=0B6BA8" alt="Open the app"></a>
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ The **Clustome** module goes one step further: it places single-cell transcripto
 
 ### Access
 
-FLEXI-Cell Analyst runs entirely online. No installation, programming or account is needed.
+🚀 **Access the live web application "FLEXI-Cell Analyst" here:**. No installation, programming or account is needed.
 
 <p align="center">
   <a href="https://deepbiswas-flexicell-analyst.hf.space/"><b>➜ FLEXICell_Analyst_v2.2</b></a>
